@@ -1,0 +1,1052 @@
+/* ===== 钩织手作工作台 · 主逻辑 ===== */
+(function () {
+  const STATUSES = ['待开工', '进行中', '半成品', '已完成'];
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => (s == null ? '' : String(s)).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtDate = (d) => d ? String(d).slice(0, 10) : '—';
+  const now = () => Date.now();
+
+  const state = {
+    page: 'archive',
+    filter: '全部',
+    projects: [], stitches: [], diagrams: [], yarns: [], tools: [], drafts: [],
+    activeDiagram: null, // 当前编辑的图解对象（未保存）
+    selectedSym: 'X',
+    annotMode: false
+  };
+
+  /* ---------- 通用 UI ---------- */
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 2200);
+  }
+  function openModal(html, wide) {
+    const mask = $('#modal-mask'), m = $('#modal');
+    m.className = 'modal' + (wide ? ' wide' : '');
+    m.innerHTML = html;
+    mask.hidden = false;
+  }
+  function closeModal() { $('#modal-mask').hidden = true; $('#modal').innerHTML = ''; }
+  $('#modal-mask').addEventListener('click', (e) => { if (e.target.id === 'modal-mask') closeModal(); });
+
+  async function refreshAll() {
+    [state.projects, state.stitches, state.diagrams, state.yarns, state.tools, state.drafts] =
+      await Promise.all([
+        DB.getAll('projects'), DB.getAll('stitches'), DB.getAll('diagrams'),
+        DB.getAll('yarns'), DB.getAll('tools'), DB.getAll('calcDrafts')
+      ]);
+    state.projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    state.stitches.sort((a, b) => (a.symbol || '').localeCompare(b.symbol || ''));
+  }
+
+  /* ---------- 路由 ---------- */
+  function go(page) {
+    state.page = page;
+    $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
+    const c = $('#content');
+    if (page === 'archive') renderArchive(c);
+    else if (page === 'stitches') renderStitches(c);
+    else if (page === 'diagram') renderDiagram(c);
+    else if (page === 'inventory') renderInventory(c);
+    else if (page === 'calc') renderCalc(c);
+    window.scrollTo(0, 0);
+  }
+  $$('.nav-item').forEach(n => n.addEventListener('click', () => go(n.dataset.page)));
+
+  /* ================= 页面1：作品档案库 ================= */
+  async function renderArchive(c) {
+    const list = state.projects.filter(p => state.filter === '全部' || p.status === state.filter);
+    const chips = ['全部', ...STATUSES].map(s =>
+      `<button class="chip ${state.filter === s ? 'active' : ''}" data-filter="${s}">${s}</button>`).join('');
+    let body;
+    if (state.projects.length === 0) {
+      body = `<div class="empty"><span class="em">🧶</span>还没有作品，点击右上角「＋ 新建作品」开始记录你的第一件手作吧！</div>`;
+    } else if (list.length === 0) {
+      body = `<div class="empty"><span class="em">🔍</span>当前筛选「${state.filter}」下没有作品。</div>`;
+    } else {
+      body = `<div class="grid cols-auto">` + list.map(projCard).join('') + `</div>`;
+    }
+    c.innerHTML = `
+      <div class="page-head">
+        <div><h1>作品档案库</h1><div class="page-sub">共 ${state.projects.length} 件作品 · 点击卡片查看完整档案</div></div>
+        <button class="btn primary" id="btn-new-proj">＋ 新建作品</button>
+      </div>
+      <div class="filter-bar">${chips}</div>
+      ${body}`;
+    $('#btn-new-proj').onclick = () => openProjectForm();
+    $$('[data-filter]').forEach(ch => ch.onclick = () => { state.filter = ch.dataset.filter; renderArchive(c); });
+    $$('.proj-card').forEach(card => {
+      card.onclick = (e) => {
+        if (e.target.closest('[data-act]')) return;
+        openProjectDetail(card.dataset.id);
+      };
+    });
+  }
+
+  function projCard(p) {
+    const pct = p.progressTotal ? Math.min(100, Math.round((p.progressCurrent || 0) / p.progressTotal * 100)) : 0;
+    const thumb = p.photo
+      ? `<div class="proj-thumb"><img src="${esc(p.photo)}" alt=""></div>`
+      : `<div class="proj-thumb">🧶</div>`;
+    return `<div class="card click proj-card" data-id="${p.id}">
+      ${thumb}
+      <div><span class="status-chip status-${p.status}">${p.status}</span></div>
+      <h3 class="proj-title">${esc(p.name)}</h3>
+      <div class="proj-meta"><span>📅 ${fmtDate(p.startDate)}</span><span>🧵 ${esc(p.yarnModel || '—')}</span><span>🪡 ${esc(p.hookSize || '—')}</span></div>
+      <div class="proj-bar-row"><span>进度 ${p.progressCurrent || 0}/${p.progressTotal || '?'} ${p.progressUnit || '圈'}</span><span>${pct}%</span></div>
+      <div class="proj-progress"><i style="width:${pct}%"></i></div>
+    </div>`;
+  }
+
+  /* ---- 新建 / 编辑作品 ---- */
+  async function openProjectForm(id) {
+    const p = id ? state.projects.find(x => x.id === id) : null;
+    const stitchOpts = state.stitches.map(s =>
+      `<span class="stitch-tag ${p && (p.stitchIds || []).includes(s.id) ? 'sel' : ''}" data-sid="${s.id}">
+        <span class="sym">${esc(s.symbol)}</span>${esc(s.name)}</span>`).join('') || '<span class="hint">针法库为空，请先到「针法库」添加</span>';
+    const yarnOpts = state.yarns.map(y => `<option value="${y.id}" ${p && p.yarnId === y.id ? 'selected' : ''}>${esc(y.name)} ${esc(y.colorNo || '')}</option>`).join('');
+    const toolOpts = state.tools.filter(t => t.type === '钩针').map(t => `<option value="${t.id}" ${p && p.toolId === t.id ? 'selected' : ''}>${esc(t.size || t.name)}</option>`).join('');
+    const diagramOpts = state.diagrams.map(d => `<option value="${d.id}" ${p && p.diagramId === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+    const v = (k) => p ? esc(p[k] || '') : '';
+    let selStitches = new Set(p ? (p.stitchIds || []) : []);
+    // 其他辅助工具（选项模式）
+    const OTHER_TOOLS = ['记号扣','缝合针','热熔胶','打火机','剪刀','行圈计数器','软尺','珠针','穿线器','定型板','钩针收纳包','绕线器','安全眼鼻','填充棉'];
+    const otherToolOpts = OTHER_TOOLS.map(x => `<span class="ot-tag" data-tool="${x}">${x}</span>`).join('');
+    const otherToolsState = () => {
+      const sel = [];
+      $$('#f-other .ot-tag').forEach(t => { if (t.classList.contains('sel')) sel.push(t.dataset.tool); });
+      const custom = $('#f-otherCustom').value.trim().split(/[、,，\s]+/).filter(Boolean);
+      return [...sel, ...custom].join('、');
+    };
+    const setOtherTools = (str) => {
+      const arr = (str || '').split(/[、,，\s]+/).filter(Boolean);
+      const preset = new Set(OTHER_TOOLS);
+      const custom = []; const sel = new Set();
+      arr.forEach(x => { if (preset.has(x)) sel.add(x); else custom.push(x); });
+      $$('#f-other .ot-tag').forEach(t => t.classList.toggle('sel', sel.has(t.dataset.tool)));
+      const cu = $('#f-otherCustom'); if (cu) cu.value = custom.join('、');
+    };
+    openModal(`
+      <div class="modal-head"><h2>${p ? '编辑作品' : '新建作品'}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="form-grid">
+        <div class="section-title">基础信息</div>
+        <div class="field"><label>作品名称</label><input type="text" id="f-name" value="${v('name')}" placeholder="例如：云朵小熊玩偶"></div>
+        <div class="field has-paste"><label>成品照片</label><input type="file" id="f-photo" accept="image/*"><div class="hint">可选，建议正方形或 4:3；也可在框内直接 Ctrl+V 粘贴</div><div class="img-preview" id="f-photo-prev" hidden></div></div>
+        <div class="row3">
+          <div class="field"><label>开工日期</label><input type="date" id="f-start" value="${v('startDate')}"></div>
+          <div class="field"><label>完成日期</label><input type="date" id="f-end" value="${v('endDate')}"></div>
+          <div class="field"><label>状态</label><select id="f-status">${STATUSES.map(s => `<option ${p && p.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label>成品尺寸</label><input type="text" id="f-size" value="${v('size')}" placeholder="例如：高 18cm"></div>
+
+        <div class="section-title">材料工具</div>
+        <div class="row3">
+          <div class="field"><label>线材（库内）</label><select id="f-yarn"><option value="">— 手动填写 —</option>${yarnOpts}</select></div>
+          <div class="field"><label>线材型号</label><input type="text" id="f-yarnModel" value="${v('yarnModel')}"></div>
+          <div class="field"><label>色号</label><input type="text" id="f-colorNo" value="${v('colorNo')}"></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label>使用用量</label><input type="text" id="f-yarnUsage" value="${v('yarnUsage')}" placeholder="例如：2团 / 50g"></div>
+          <div class="field"><label>钩针（库内）</label><select id="f-tool"><option value="">— 手动填写 —</option>${toolOpts}</select></div>
+        </div>
+        <div class="field"><label>钩针型号</label><input type="text" id="f-hookSize" value="${v('hookSize')}" placeholder="例如：2.5mm"></div>
+        <div class="field"><label>其他辅助工具（可多选）</label>
+          <div class="stitch-tags" id="f-other">${otherToolOpts}</div>
+          <input type="text" id="f-otherCustom" placeholder="以上未包含的，可在此补充（用、或空格分隔）">
+        </div>
+
+        <div class="section-title">本作品钩织方法</div>
+        <div class="field"><label>引用针法库（点击查看释义）</label><div class="stitch-tags" id="f-stitches">${stitchOpts}</div></div>
+        <div class="field"><div class="label-row"><label>钩织步骤记录（可标注原版/自己的改动）</label><button type="button" class="mini-btn" onclick="OCR.open('f-steps')">📷 图片转文字</button></div><textarea id="f-steps" placeholder="R1：环起6X（回车自动续写 R2：）...">${v('stepsText')}</textarea></div>
+        <div class="row2">
+          <div class="field"><label>关联图解（库内图纸）</label><select id="f-diagram"><option value="">— 未关联 —</option>${diagramOpts}</select></div>
+          <div class="field has-paste"><label>上传外部参考图解</label><input type="file" id="f-ext" accept="image/*"><div class="hint">可选；也可在框内直接 Ctrl+V 粘贴</div><div class="img-preview" id="f-ext-prev" hidden></div></div>
+        </div>
+        <div class="field"><label>图解批注笔记</label><textarea id="f-diagramNotes" placeholder="在参考图上的修改、重点…">${v('diagramNotes')}</textarea></div>
+        <div class="field"><label>踩坑 & 难点备注</label><textarea id="f-pitfalls" placeholder="容易出错的圈数、经验总结…">${v('pitfalls')}</textarea></div>
+
+        <div class="section-title">进度 & 灵感</div>
+        <div class="row3">
+          <div class="field"><label>当前进度</label><input type="number" id="f-pcur" value="${p ? (p.progressCurrent || 0) : 0}" min="0"></div>
+          <div class="field"><label>总进度</label><input type="number" id="f-ptot" value="${p ? (p.progressTotal || 0) : 0}" min="0"></div>
+          <div class="field"><label>单位</label><select id="f-punit">${['圈', '行'].map(u => `<option ${p && p.progressUnit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label>灵感来源</label><input type="text" id="f-insp" value="${v('inspiration')}" placeholder="教程链接、灵感图、想送的人…"></div>
+      </div>
+      <div class="modal-foot">
+        ${p ? '<button class="btn danger" id="f-del">删除</button>' : ''}
+        <button class="btn ghost" onclick="closeModal()">取消</button>
+        <span class="draft-status" id="draft-status"></span>
+        <button class="btn sage" id="f-draft" type="button">暂存草稿</button>
+        <button class="btn primary" id="f-save">保存作品</button>
+      </div>`, true);
+
+    // 步骤记录：自动编号 R1 / R2 …
+    const stepsTA = $('#f-steps');
+    if (!stepsTA.value.trim()) {
+      stepsTA.value = 'R1：';
+      stepsTA.selectionStart = stepsTA.selectionEnd = stepsTA.value.length;
+    }
+    stepsTA.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.shiftKey) return; // Shift+Enter 保留普通换行
+      e.preventDefault();
+      const ta = e.target;
+      const val = ta.value;
+      const pos = ta.selectionStart;
+      const before = val.slice(0, pos);
+      const after = val.slice(pos);
+      if (!val.trim()) {
+        ta.value = 'R1：';
+        ta.selectionStart = ta.selectionEnd = ta.value.length;
+        ta.dispatchEvent(new Event('input'));
+        return;
+      }
+      let max = 0;
+      val.split('\n').forEach((ln) => {
+        const m = ln.match(/^R\s*(\d+)\s*[：:]/);
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      });
+      const insert = '\nR' + (max + 1) + '：';
+      ta.value = before + insert + after;
+      const np = (before + insert).length;
+      ta.selectionStart = ta.selectionEnd = np;
+      ta.dispatchEvent(new Event('input'));
+    });
+
+    // 图片字段：文件选择 + 预览 + 整窗粘贴
+    const imgState = { photo: p ? (p.photo || '') : '', ext: p ? (p.externalDiagram || '') : '' };
+    const showPrev = (el, url) => { el.hidden = !url; el.innerHTML = url ? `<img src="${url}">` : ''; };
+    let activeImgKey = 'photo'; // 记录最近聚焦的图片框，用于决定 Ctrl+V 贴到哪
+    const bindImage = (inputId, prevId, key) => {
+      const input = $('#' + inputId);
+      const field = input.closest('.field');
+      const prev = $('#' + prevId);
+      if (imgState[key]) showPrev(prev, imgState[key]);
+      field.addEventListener('focusin', () => { activeImgKey = key; });
+      input.addEventListener('change', async () => {
+        const f = input.files && input.files[0];
+        if (!f) { imgState[key] = ''; showPrev(prev, ''); markDirty(); return; }
+        imgState[key] = await fileToDataURL(input);
+        showPrev(prev, imgState[key]); markDirty();
+      });
+    };
+    bindImage('f-photo', 'f-photo-prev', 'photo');
+    bindImage('f-ext', 'f-ext-prev', 'ext');
+
+    // 草稿自动保存（防误丢）
+    const draftId = p ? ('draft_edit_' + p.id) : 'draft_new';
+    let userInteracted = false;        // 只有真正改动过，才允许覆盖已有草稿
+    const statusEl = $('#draft-status');
+    const setStatus = (txt) => { if (statusEl) statusEl.textContent = txt; };
+    const collectDraft = () => ({
+      id: draftId, kind: p ? 'edit' : 'new', projectId: p ? p.id : null,
+      name: $('#f-name').value, startDate: $('#f-start').value, endDate: $('#f-end').value,
+      status: $('#f-status').value, size: $('#f-size').value,
+      yarnId: $('#f-yarn').value, yarnModel: $('#f-yarnModel').value, colorNo: $('#f-colorNo').value,
+      yarnUsage: $('#f-yarnUsage').value, toolId: $('#f-tool').value, hookSize: $('#f-hookSize').value,
+      otherTools: otherToolsState(), stitchIds: [...selStitches],
+      stepsText: $('#f-steps').value, diagramId: $('#f-diagram').value,
+      externalDiagram: imgState.ext, photo: imgState.photo,
+      diagramNotes: $('#f-diagramNotes').value, pitfalls: $('#f-pitfalls').value,
+      progressCurrent: (+$('#f-pcur').value) || 0, progressTotal: (+$('#f-ptot').value) || 0,
+      progressUnit: $('#f-punit').value, inspiration: $('#f-insp').value, savedAt: Date.now()
+    });
+    let autosaveTimer = null;
+    const updateDraft = async () => {
+      if (!userInteracted) return;                       // 未改动不覆盖已有草稿
+      const d = collectDraft();
+      const empty = !d.name && !d.stepsText && !d.photo && !d.externalDiagram && !d.inspiration && !(d.stitchIds && d.stitchIds.length);
+      if (empty) return;                                 // 完全空白不保存，避免把已有草稿覆盖成空
+      try {
+        await DB.put('drafts', d);
+        setStatus('草稿已自动保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+      } catch (err) {
+        console.error('草稿保存失败', err);
+        setStatus('草稿保存失败：' + (err && err.message ? err.message : '未知错误'));
+      }
+    };
+    const markDirty = () => {
+      userInteracted = true;
+      const b = $('#draft-banner'); if (b) b.remove();   // 一旦开始编辑，恢复提示即失效
+      clearTimeout(autosaveTimer);
+      autosaveTimer = setTimeout(updateDraft, 800);
+    };
+    const fgEl = $('#modal .form-grid');
+    if (fgEl) { fgEl.addEventListener('input', markDirty); fgEl.addEventListener('change', markDirty); }
+    // 整窗粘贴图片（Ctrl+V）：挂到每次重建的 fgEl 上，避免反复开关累积监听器
+    if (fgEl) fgEl.addEventListener('paste', (e) => {
+      if (document.querySelector('.ocr-overlay')) return; // OCR 浮层自行处理粘贴
+      const items = e.clipboardData && e.clipboardData.items; if (!items) return;
+      for (const it of items) {
+        if (it.type.startsWith('image/')) {
+          const file = it.getAsFile(); if (!file) return;
+          const key = activeImgKey;
+          const prev = key === 'photo' ? $('#f-photo-prev') : $('#f-ext-prev');
+          const input = key === 'photo' ? $('#f-photo') : $('#f-ext');
+          const r = new FileReader();
+          r.onload = () => { imgState[key] = r.result; showPrev(prev, r.result); input.value = ''; markDirty(); toast(key === 'photo' ? '已粘贴成品照片' : '已粘贴参考图解'); };
+          r.readAsDataURL(file); e.preventDefault(); return;
+        }
+      }
+    });
+    $('#f-draft').onclick = () => { userInteracted = true; updateDraft().then(() => toast('草稿已暂存')); };
+
+    const restoreDraft = (d) => {
+      $('#f-name').value = d.name || '';
+      $('#f-start').value = d.startDate || '';
+      $('#f-end').value = d.endDate || '';
+      $('#f-status').value = d.status || '待开工';
+      $('#f-size').value = d.size || '';
+      $('#f-yarn').value = d.yarnId || '';
+      $('#f-yarnModel').value = d.yarnModel || '';
+      $('#f-colorNo').value = d.colorNo || '';
+      $('#f-yarnUsage').value = d.yarnUsage || '';
+      $('#f-tool').value = d.toolId || '';
+      $('#f-hookSize').value = d.hookSize || '';
+      setOtherTools(d.otherTools || '');
+      selStitches.clear(); (d.stitchIds || []).forEach(id => selStitches.add(id));
+      $$('#f-stitches .stitch-tag').forEach(t => t.classList.toggle('sel', selStitches.has(t.dataset.sid)));
+      $('#f-steps').value = d.stepsText || '';
+      if (!stepsTA.value.trim()) { stepsTA.value = 'R1：'; stepsTA.selectionStart = stepsTA.selectionEnd = stepsTA.value.length; }
+      $('#f-diagram').value = d.diagramId || '';
+      $('#f-diagramNotes').value = d.diagramNotes || '';
+      $('#f-pitfalls').value = d.pitfalls || '';
+      $('#f-pcur').value = d.progressCurrent || 0;
+      $('#f-ptot').value = d.progressTotal || 0;
+      $('#f-punit').value = d.progressUnit || '圈';
+      $('#f-insp').value = d.inspiration || '';
+      imgState.photo = d.photo || ''; imgState.ext = d.externalDiagram || '';
+      showPrev($('#f-photo-prev'), imgState.photo); showPrev($('#f-ext-prev'), imgState.ext);
+      const b = $('#draft-banner'); if (b && b.parentNode) b.parentNode.removeChild(b);
+      userInteracted = false; setStatus('已恢复草稿，继续编辑会自动保存');
+    };
+    (async () => {
+      const existing = await DB.get('drafts', draftId);
+      if (!existing) return;
+      const banner = document.createElement('div');
+      banner.id = 'draft-banner';
+      banner.className = 'draft-banner';
+      const t = new Date(existing.savedAt).toLocaleString('zh-CN', { hour12: false });
+      banner.innerHTML = `<span>📝 检测到未保存的草稿（${t}），是否恢复？</span>
+        <div class="draft-btns"><button type="button" class="btn sage" id="draft-restore">恢复草稿</button><button type="button" class="btn ghost" id="draft-discard">放弃</button></div>`;
+      if (fgEl) fgEl.insertBefore(banner, fgEl.firstChild);
+      $('#draft-restore').onclick = () => restoreDraft(existing);
+      $('#draft-discard').onclick = async () => { await DB.del('drafts', draftId); banner.remove(); userInteracted = false; setStatus(''); };
+    })();
+
+    // 针法多选
+    $$('#f-stitches .stitch-tag').forEach(t => t.onclick = () => {
+      const sid = t.dataset.sid;
+      if (selStitches.has(sid)) { selStitches.delete(sid); t.classList.remove('sel'); }
+      else { selStitches.add(sid); t.classList.add('sel'); }
+      markDirty();
+    });
+
+    // 辅助工具多选 + 自定义补充
+    $$('#f-other .ot-tag').forEach(t => t.onclick = () => { t.classList.toggle('sel'); markDirty(); });
+    setOtherTools(p ? (p.otherTools || '') : '');
+
+    $('#f-save').onclick = async () => {
+      const name = $('#f-name').value.trim();
+      if (!name) { toast('请填写作品名称'); return; }
+      const photo = imgState.photo;
+      const ext = imgState.ext;
+      const yarnSel = $('#f-yarn').value;
+      const yarn = state.yarns.find(y => y.id === yarnSel);
+      const toolSel = $('#f-tool').value;
+      const tool = state.tools.find(t => t.id === toolSel);
+      const obj = {
+        id: p ? p.id : DB.uid('pr'),
+        name, photo: photo || (p ? p.photo : ''),
+        startDate: $('#f-start').value, endDate: $('#f-end').value,
+        status: $('#f-status').value, size: $('#f-size').value,
+        yarnId: yarnSel || '', yarnModel: yarn ? yarn.name : $('#f-yarnModel').value,
+        colorNo: yarn ? (yarn.colorNo || '') : $('#f-colorNo').value,
+        yarnUsage: $('#f-yarnUsage').value,
+        toolId: toolSel || '', hookSize: tool ? tool.size : $('#f-hookSize').value,
+        otherTools: otherToolsState(),
+        stitchIds: [...selStitches],
+        stepsText: $('#f-steps').value,
+        diagramId: $('#f-diagram').value || (p ? p.diagramId : ''),
+        externalDiagram: ext || (p ? p.externalDiagram : ''),
+        diagramNotes: $('#f-diagramNotes').value,
+        pitfalls: $('#f-pitfalls').value,
+        progressCurrent: +$('#f-pcur').value || 0,
+        progressTotal: +$('#f-ptot').value || 0,
+        progressUnit: $('#f-punit').value,
+        inspiration: $('#f-insp').value,
+        updatedAt: now()
+      };
+      if (!p) obj.createdAt = now();
+      if (p) obj.markedRows = p.markedRows || [];
+      await DB.put('projects', obj);
+      await DB.del('drafts', draftId);
+      await refreshAll(); closeModal(); renderArchive($('#content')); localStorage.setItem('hb_used_before', '1'); showSafetyBanner(); toast('已保存');
+    };
+    if (p) $('#f-del').onclick = () => confirmDelete('作品', p.name, async () => {
+      await DB.del('projects', p.id); await DB.del('drafts', draftId); await refreshAll(); closeModal(); renderArchive($('#content')); toast('已删除');
+    });
+  }
+
+  /* ---- 作品详情 ---- */
+  async function openProjectDetail(id) {
+    const p = state.projects.find(x => x.id === id); if (!p) return;
+    const stitches = (p.stitchIds || []).map(sid => state.stitches.find(s => s.id === sid)).filter(Boolean);
+    const diagram = state.diagrams.find(d => d.id === p.diagramId);
+    const marked = p.markedRows || [];
+    const pct = p.progressTotal ? Math.min(100, Math.round((p.progressCurrent || 0) / p.progressTotal * 100)) : 0;
+    openModal(`
+      <div class="modal-head"><h2>${esc(p.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+        <span class="status-chip status-${p.status}">${p.status}</span>
+        ${p.photo ? `<img src="${esc(p.photo)}" style="width:120px;height:120px;object-fit:cover;border-radius:14px">` : '<div style="font-size:40px">🧶</div>'}
+      </div>
+
+      <div class="detail-section">
+        <h3>📋 基础信息</h3>
+        <dl class="kv">
+          <dt>开工</dt><dd>${fmtDate(p.startDate)}</dd>
+          <dt>完成</dt><dd>${fmtDate(p.endDate)}</dd>
+          <dt>尺寸</dt><dd>${esc(p.size) || '—'}</dd>
+          <dt>线材</dt><dd>${esc(p.yarnModel) || '—'} ${esc(p.colorNo) ? '（色号 ' + esc(p.colorNo) + '）' : ''} · 用量 ${esc(p.yarnUsage) || '—'}</dd>
+          <dt>钩针</dt><dd>${esc(p.hookSize) || '—'}</dd>
+          <dt>辅助</dt><dd>${esc(p.otherTools) || '—'}</dd>
+        </dl>
+      </div>
+
+      <div class="detail-section">
+        <h3>🧷 本作品用到的针法</h3>
+        ${stitches.length ? `<div class="stitch-tags">` + stitches.map(s =>
+          `<span class="stitch-tag" data-stitch="${s.id}"><span class="sym">${esc(s.symbol)}</span>${esc(s.name)}</span>`).join('') + `</div>`
+          : '<span class="hint">未引用针法</span>'}
+      </div>
+
+      <div class="detail-section">
+        <h3>📝 钩织步骤记录</h3>
+        <div class="note-box">${esc(p.stepsText) || '（未填写）'}</div>
+      </div>
+
+      <div class="detail-section">
+        <h3>🖼 关联图解</h3>
+        ${diagram ? `<span class="pill">📐 库内图纸：${esc(diagram.name)}（${diagram.mode === 'round' ? '圈钩' : '片钩'}）</span>` : '<span class="hint">未关联库内图纸</span>'}
+        ${p.externalDiagram ? `<div style="margin-top:10px"><img src="${esc(p.externalDiagram)}" style="max-width:100%;border-radius:12px"></div><div class="note-box" style="margin-top:8px">${esc(p.diagramNotes) || '（无批注）'}</div>` : (p.diagramNotes ? `<div class="note-box" style="margin-top:8px">${esc(p.diagramNotes)}</div>` : '')}
+      </div>
+
+      <div class="detail-section">
+        <h3>⚠️ 踩坑 & 难点</h3>
+        <div class="note-box">${esc(p.pitfalls) || '（无）'}</div>
+      </div>
+
+      <div class="detail-section">
+        <h3>📈 进度记录</h3>
+        <div class="proj-bar-row"><span>当前 ${p.progressCurrent || 0}/${p.progressTotal || '?'} ${p.progressUnit || '圈'}</span><span>${pct}%</span></div>
+        <div class="proj-progress" style="margin:6px 0 12px"><i style="width:${pct}%"></i></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <input type="number" id="d-pcur" value="${p.progressCurrent || 0}" style="width:90px">
+          <span style="align-self:center">/ ${p.progressTotal || '?'} ${p.progressUnit || '圈'}</span>
+          <button class="btn sage sm" id="d-update">更新进度</button>
+          <input type="text" id="d-marklabel" placeholder="标记行标签，如：收口行" style="flex:1;min-width:140px">
+          <button class="btn butter sm" id="d-mark">标记重点行</button>
+        </div>
+        <div class="marked-rows">${marked.length ? marked.map(m => `<span class="mark-pill">⭐ ${esc(m.label)}</span>`).join('') : '<span class="hint">暂无标记</span>'}</div>
+      </div>
+
+      <div class="detail-section">
+        <h3>💡 灵感来源</h3>
+        <div class="note-box">${esc(p.inspiration) || '（无）'}</div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn lav" id="d-clone">🌀 复刻此作品</button>
+        <button class="btn ghost" id="d-edit">编辑</button>
+        <button class="btn primary" onclick="closeModal()">关闭</button>
+      </div>`, true);
+
+    $$('#modal [data-stitch]').forEach(t => t.onclick = () => openStitchDetail(t.dataset.stitch));
+    $('#d-update').onclick = async () => {
+      p.progressCurrent = +$('#d-pcur').value || 0; p.updatedAt = now();
+      await DB.put('projects', p); await refreshAll(); openProjectDetail(id); renderArchive($('#content')); toast('进度已更新');
+    };
+    $('#d-mark').onclick = async () => {
+      const lbl = $('#d-marklabel').value.trim(); if (!lbl) { toast('请输入标记标签'); return; }
+      p.markedRows = p.markedRows || []; p.markedRows.push({ label: lbl }); p.updatedAt = now();
+      await DB.put('projects', p); await refreshAll(); openProjectDetail(id); toast('已标记');
+    };
+    $('#d-edit').onclick = () => openProjectForm(id);
+    $('#d-clone').onclick = () => cloneProject(id);
+  }
+
+  async function cloneProject(id) {
+    const p = state.projects.find(x => x.id === id); if (!p) return;
+    const copy = JSON.parse(JSON.stringify(p));
+    copy.id = DB.uid('pr');
+    copy.name = p.name + '（复刻）';
+    copy.status = '待开工';
+    copy.startDate = ''; copy.endDate = '';
+    copy.progressCurrent = 0;
+    copy.markedRows = [];
+    copy.calcDraftId = '';
+    copy.createdAt = now(); copy.updatedAt = now();
+    await DB.put('projects', copy); await refreshAll(); closeModal(); renderArchive($('#content')); toast('已复刻为新作品');
+  }
+
+  /* ================= 页面2：针法库 ================= */
+  function renderStitches(c) {
+    const cards = state.stitches.map(s => {
+      const used = state.projects.filter(p => (p.stitchIds || []).includes(s.id));
+      return `<div class="stitch-card" data-id="${s.id}">
+        <div class="sym">${esc(s.symbol)}</div>
+        <h4>${esc(s.name)}</h4>
+        <p>${esc(s.instruction)}</p>
+        <div class="used-by">💡 ${esc(s.tip)}</div>
+        <div class="used-by">📚 用于 ${used.length} 件作品</div>
+      </div>`;
+    }).join('');
+    c.innerHTML = `
+      <div class="page-head">
+        <div><h1>针法库</h1><div class="page-sub">钩织工具书 · 共 ${state.stitches.length} 条针法</div></div>
+        <button class="btn primary" id="btn-new-stitch">＋ 新增针法</button>
+      </div>
+      <div class="stitch-list">${cards || '<div class="empty">针法库为空</div>'}</div>`;
+    $('#btn-new-stitch').onclick = () => openStitchForm();
+    $$('.stitch-card').forEach(card => card.onclick = () => openStitchDetail(card.dataset.id));
+  }
+
+  function openStitchForm(id) {
+    const s = id ? state.stitches.find(x => x.id === id) : null;
+    const v = (k) => s ? esc(s[k] || '') : '';
+    openModal(`
+      <div class="modal-head"><h2>${s ? '编辑针法' : '新增针法'}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="form-grid">
+        <div class="row2">
+          <div class="field"><label>针法符号缩写</label><input type="text" id="s-sym" value="${v('symbol')}" placeholder="如 CH"></div>
+          <div class="field"><label>中文名称</label><input type="text" id="s-name" value="${v('name')}" placeholder="如 锁针"></div>
+        </div>
+        <div class="field"><label>操作文字说明</label><textarea id="s-inst">${v('instruction')}</textarea></div>
+        <div class="field"><label>实操小提示</label><textarea id="s-tip" placeholder="容易出错的点、记法窍门">${v('tip')}</textarea></div>
+      </div>
+      <div class="modal-foot">
+        ${s ? '<button class="btn danger" id="s-del">删除</button>' : ''}
+        <button class="btn ghost" onclick="closeModal()">取消</button>
+        <button class="btn primary" id="s-save">保存</button>
+      </div>`);
+    $('#s-save').onclick = async () => {
+      const symbol = $('#s-sym').value.trim().toUpperCase();
+      const name = $('#s-name').value.trim();
+      if (!symbol || !name) { toast('请填写符号与名称'); return; }
+      const obj = { id: s ? s.id : DB.uid('st'), symbol, name, instruction: $('#s-inst').value, tip: $('#s-tip').value, updatedAt: now() };
+      if (!s) obj.createdAt = now();
+      await DB.put('stitches', obj); await refreshAll(); closeModal(); renderStitches($('#content')); toast('已保存');
+    };
+    if (s) $('#s-del').onclick = () => confirmDelete('针法', s.name, async () => {
+      await DB.del('stitches', s.id);
+      // 从作品引用中移除
+      for (const p of state.projects) {
+        if ((p.stitchIds || []).includes(s.id)) { p.stitchIds = p.stitchIds.filter(x => x !== s.id); await DB.put('projects', p); }
+      }
+      await refreshAll(); closeModal(); renderStitches($('#content')); toast('已删除');
+    });
+  }
+
+  function openStitchDetail(id) {
+    const s = state.stitches.find(x => x.id === id); if (!s) return;
+    const used = state.projects.filter(p => (p.stitchIds || []).includes(s.id));
+    openModal(`
+      <div class="modal-head"><h2>${esc(s.symbol)} · ${esc(s.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="detail-section">
+        <h3>操作说明</h3><div class="note-box">${esc(s.instruction) || '（未填写）'}</div>
+        <h3 style="margin-top:12px">💡 小提示</h3><div class="note-box">${esc(s.tip) || '—'}</div>
+        <h3 style="margin-top:12px">📚 使用过此针法的作品</h3>
+        ${used.length ? `<div class="stitch-tags">` + used.map(p => `<span class="stitch-tag" data-goproj="${p.id}">${esc(p.name)}</span>`).join('') + `</div>` : '<span class="hint">暂无作品使用</span>'}
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" id="st-edit">编辑</button>
+        <button class="btn primary" onclick="closeModal()">关闭</button>
+      </div>`);
+    $('#st-edit').onclick = () => openStitchForm(id);
+    $$('#modal [data-goproj]').forEach(t => t.onclick = () => { openProjectDetail(t.dataset.goproj); });
+  }
+
+  /* ================= 页面3：图纸图解设计区 ================= */
+  function renderDiagram(c) {
+    const cards = state.diagrams.map(d => `
+      <div class="card click" data-id="${d.id}" style="cursor:pointer">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>${esc(d.name)}</strong>
+          <span class="pill">${d.mode === 'round' ? '🔵 圈钩' : '🔲 片钩'}</span>
+        </div>
+        <div class="proj-meta" style="margin-top:6px">${d.image ? '🖼 含参考图' : `网格 ${d.rows}×${d.cols}`} · ${esc(d.linkedProjectId ? (state.projects.find(p=>p.id===d.linkedProjectId)||{}).name : '未关联作品')}</div>
+      </div>`).join('');
+    c.innerHTML = `
+      <div class="page-head">
+        <div><h1>图纸图解设计区</h1><div class="page-sub">设计圈钩 / 片钩图解 · 支持图片批注与导出</div></div>
+        <button class="btn primary" id="btn-new-diagram">＋ 新建图解</button>
+      </div>
+      <div class="grid cols-2">${cards || '<div class="empty">还没有图解，点击「新建图解」开始设计</div>'}</div>`;
+    $('#btn-new-diagram').onclick = () => openDiagramEditor();
+    $$('.card[data-id]').forEach(card => card.onclick = () => openDiagramEditor(card.dataset.id));
+  }
+
+  async function openDiagramEditor(id) {
+    let d = id ? state.diagrams.find(x => x.id === id) : null;
+    if (!d) {
+      d = { id: DB.uid('dg'), name: '新图解', mode: 'round', rows: 8, cols: 10, cells: [], image: '', annotations: [], linkedProjectId: '' };
+      d.cells = Array.from({ length: d.rows }, () => Array(d.cols).fill(''));
+    }
+    state.activeDiagram = JSON.parse(JSON.stringify(d));
+    const draw = () => {
+      const dd = state.activeDiagram;
+      const symBtns = ['CH', 'X', 'V', 'A', 'W', 'M', 'T', 'TV', 'TA', 'TW', 'TM', 'F', 'FV', 'FA', 'FW', 'FM', 'E', 'EV', 'EA', 'EW', 'EM', 'SL', 'K', 'BLO', 'FLO', 'G', 'Q', 'N', 'NX', 'NT', 'NF', 'WX', 'WT']
+        .map(s => `<button class="sym-btn ${state.selectedSym === s ? 'sel' : ''}" data-sym="${s}">${s}</button>`).join('');
+      const projOpts = state.projects.map(p => `<option value="${p.id}" ${dd.linkedProjectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+      let canvas;
+      if (dd.image) {
+        const anns = (dd.annotations || []).map((a, i) => `<div class="annot-dot" style="left:${a.x}%;top:${a.y}%" title="${esc(a.note)}">${i + 1}</div>`).join('');
+        canvas = `<div class="annot-wrap"><img src="${esc(dd.image)}" id="annot-img"><div class="annot-layer" id="annot-layer">${anns}</div></div>
+          <div class="hint" style="margin-top:6px">点击图片添加批注点；${state.annotMode ? '批注模式开启中' : '开启批注模式后点击图片即可标记'}</div>
+          <button class="btn butter sm" id="toggle-annot">${state.annotMode ? '关闭批注' : '开启批注模式'}</button>`;
+      } else {
+        canvas = renderGrid(dd);
+      }
+      openModal(`
+        <div class="modal-head"><h2>图解编辑器 · ${esc(dd.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+        <div class="diagram-toolbar">
+          <input type="text" id="dg-name" value="${esc(dd.name)}" style="width:160px" placeholder="图解名称">
+          <select id="dg-mode"><option value="round" ${dd.mode === 'round' ? 'selected' : ''}>圈钩（环形行）</option><option value="row" ${dd.mode === 'row' ? 'selected' : ''}>片钩（正反行）</option></select>
+          <input type="number" id="dg-rows" value="${dd.rows}" style="width:70px" title="行数">
+          <input type="number" id="dg-cols" value="${dd.cols}" style="width:70px" title="列数">
+          <button class="btn sage sm" id="dg-resize">应用尺寸</button>
+          <select id="dg-link"><option value="">— 关联作品 —</option>${projOpts}</select>
+          <button class="btn ghost sm" id="dg-img">导入参考图</button>
+          <input type="file" id="dg-img-file" accept="image/*" hidden>
+        </div>
+        <div class="symbol-palette" id="sym-palette">${symBtns}</div>
+        <div class="hint" style="margin-bottom:6px">选中符号后点击格子放置；再次点同符号可清除。当前选中：<b id="cur-sym">${state.selectedSym}</b>　清空：<button class="btn ghost sm" id="dg-clear">清空格子</button>　导出：<button class="btn lav sm" id="dg-export">导出 PNG</button></div>
+        <div id="dg-canvas">${canvas}</div>
+        <div class="modal-foot">
+          ${id ? '<button class="btn danger" id="dg-del">删除</button>' : ''}
+          <button class="btn ghost" onclick="closeModal()">取消</button>
+          <button class="btn primary" id="dg-save">保存图解</button>
+        </div>`, true);
+
+      $$('#sym-palette .sym-btn').forEach(b => b.onclick = () => { state.selectedSym = b.dataset.sym; $('#cur-sym').textContent = state.selectedSym; $$('#sym-palette .sym-btn').forEach(x => x.classList.toggle('sel', x === b)); });
+      $('#dg-name').oninput = (e) => dd.name = e.target.value;
+      $('#dg-mode').onchange = (e) => { dd.mode = e.target.value; };
+      $('#dg-resize').onclick = () => {
+        const r = Math.max(1, Math.min(40, +$('#dg-rows').value || 8));
+        const col = Math.max(1, Math.min(40, +$('#dg-cols').value || 10));
+        const old = dd.cells; dd.rows = r; dd.cols = col;
+        const nc = Array.from({ length: r }, (_, i) => Array.from({ length: col }, (_, j) => (old[i] && old[i][j]) || ''));
+        dd.cells = nc; draw();
+      };
+      $('#dg-link').onchange = (e) => dd.linkedProjectId = e.target.value;
+      $('#dg-img').onclick = () => $('#dg-img-file').click();
+      $('#dg-img-file').onchange = async (e) => {
+        const url = await fileToDataURL(e.target); if (url) { dd.image = url; dd.annotations = []; draw(); }
+      };
+      if ($('#toggle-annot')) $('#toggle-annot').onclick = () => { state.annotMode = !state.annotMode; draw(); };
+      if ($('#annot-layer')) {
+        $('#annot-layer').onclick = async (e) => {
+          if (!state.annotMode) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = ((e.clientX - rect.left) / rect.width * 100);
+          const y = ((e.clientY - rect.top) / rect.height * 100);
+          const note = prompt('给这个批注点写点说明：'); if (note === null) return;
+          dd.annotations = dd.annotations || []; dd.annotations.push({ x: +x.toFixed(1), y: +y.toFixed(1), note });
+          draw();
+        };
+      }
+      $('#dg-clear').onclick = () => { dd.cells = Array.from({ length: dd.rows }, () => Array(dd.cols).fill('')); draw(); };
+      $('#dg-export').onclick = () => exportDiagramPNG(dd);
+      $$('#dg-canvas .cell:not(.row-label)').forEach(cell => {
+        cell.onclick = () => {
+          if (dd.image) return;
+          const r = +cell.dataset.r, c2 = +cell.dataset.c;
+          if (dd.cells[r][c2] === state.selectedSym) dd.cells[r][c2] = ''; else dd.cells[r][c2] = state.selectedSym;
+          draw();
+        };
+      });
+      $('#dg-save').onclick = async () => {
+        const obj = { ...dd, name: dd.name || '未命名图解', updatedAt: now() };
+        if (!id) obj.createdAt = now();
+        await DB.put('diagrams', obj); await refreshAll(); closeModal(); renderDiagram($('#content')); toast('图解已保存');
+      };
+      if (id) $('#dg-del').onclick = () => confirmDelete('图解', dd.name, async () => {
+        await DB.del('diagrams', dd.id); await refreshAll(); closeModal(); renderDiagram($('#content')); toast('已删除');
+      });
+    };
+    draw();
+  }
+
+  function renderGrid(dd) {
+    let html = '<div class="grid-canvas" style="grid-template-columns:36px repeat(' + dd.cols + ',1fr)">';
+    for (let i = 0; i < dd.rows; i++) {
+      const label = dd.mode === 'round' ? 'R' + (i + 1) : ((i % 2 === 0) ? '正' : '反') + (i + 1);
+      html += `<div class="cell row-label">${label}</div>`;
+      for (let j = 0; j < dd.cols; j++) {
+        const v = dd.cells[i] ? dd.cells[i][j] : '';
+        html += `<div class="cell ${v ? 'filled' : ''}" data-r="${i}" data-c="${j}">${esc(v)}</div>`;
+      }
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function exportDiagramPNG(dd) {
+    const cell = 46, pad = 10;
+    const canvas = document.createElement('canvas');
+    const w = pad * 2 + (dd.cols) * cell;
+    const h = pad * 2 + dd.rows * cell;
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFDF9'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#E7DBCC'; ctx.fillStyle = '#5B5147';
+    ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let i = 0; i < dd.rows; i++) {
+      for (let j = 0; j < dd.cols; j++) {
+        const x = pad + j * cell, y = pad + i * cell;
+        ctx.strokeRect(x, y, cell, cell);
+        const v = dd.cells[i] ? dd.cells[i][j] : '';
+        if (v) ctx.fillText(v, x + cell / 2, y + cell / 2);
+      }
+    }
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = (dd.name || '图解') + '.png';
+    a.click();
+    toast('已导出 PNG');
+  }
+
+  /* ================= 页面4：线材 & 工具库存 ================= */
+  function renderInventory(c) {
+    const yarnRows = state.yarns.map(y => `<tr data-id="${y.id}">
+      <td>${esc(y.name)}</td><td>${esc(y.weight) || '—'}</td><td>${esc(y.colorNo) || '—'}</td>
+      <td>${esc(y.remaining) || '—'}</td><td>${esc(y.purchase) || '—'}</td>
+      <td><button class="btn ghost sm" data-edit-y="1">编辑</button> <button class="btn danger sm" data-del-y="1">删</button></td>
+    </tr>`).join('');
+    const toolRows = state.tools.map(t => `<tr data-id="${t.id}">
+      <td>${esc(t.type)}</td><td>${esc(t.size) || '—'}</td><td>${esc(t.status) || '—'}</td>
+      <td><button class="btn ghost sm" data-edit-t="1">编辑</button> <button class="btn danger sm" data-del-t="1">删</button></td>
+    </tr>`).join('');
+    c.innerHTML = `
+      <div class="page-head"><div><h1>线材 & 工具库存</h1><div class="page-sub">新建作品时可一键选用库内线材与钩针</div></div></div>
+
+      <div class="inv-section">
+        <div class="page-head" style="margin-bottom:8px"><h3 style="margin:0">🧵 线材库存</h3><button class="btn primary sm" id="btn-new-yarn">＋ 新增线材</button></div>
+        <table class="inv-table"><thead><tr><th>名称</th><th>粗细型号</th><th>色号</th><th>剩余量</th><th>购买信息</th><th>操作</th></tr></thead>
+        <tbody>${yarnRows || '<tr><td colspan="6" style="text-align:center;color:#8A7E72">暂无线材</td></tr>'}</tbody></table>
+      </div>
+
+      <div class="inv-section">
+        <div class="page-head" style="margin-bottom:8px"><h3 style="margin:0">🪡 钩针 & 工具</h3><button class="btn primary sm" id="btn-new-tool">＋ 新增工具</button></div>
+        <table class="inv-table"><thead><tr><th>类型</th><th>型号</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${toolRows || '<tr><td colspan="4" style="text-align:center;color:#8A7E72">暂无工具</td></tr>'}</tbody></table>
+      </div>`;
+    $('#btn-new-yarn').onclick = () => openYarnForm();
+    $('#btn-new-tool').onclick = () => openToolForm();
+    $$('[data-edit-y]').forEach(b => b.onclick = () => openYarnForm(b.closest('tr').dataset.id));
+    $$('[data-del-y]').forEach(b => b.onclick = () => { const y = state.yarns.find(x => x.id === b.closest('tr').dataset.id); confirmDelete('线材', y.name, async () => { await DB.del('yarns', y.id); await refreshAll(); renderInventory($('#content')); }); });
+    $$('[data-edit-t]').forEach(b => b.onclick = () => openToolForm(b.closest('tr').dataset.id));
+    $$('[data-del-t]').forEach(b => b.onclick = () => { const t = state.tools.find(x => x.id === b.closest('tr').dataset.id); confirmDelete('工具', t.name || t.size, async () => { await DB.del('tools', t.id); await refreshAll(); renderInventory($('#content')); }); });
+  }
+
+  function openYarnForm(id) {
+    const y = id ? state.yarns.find(x => x.id === id) : null;
+    const v = (k) => y ? esc(y[k] || '') : '';
+    openModal(`
+      <div class="modal-head"><h2>${y ? '编辑线材' : '新增线材'}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="form-grid">
+        <div class="field"><label>线材名称</label><input type="text" id="y-name" value="${v('name')}" placeholder="如：牛奶棉"></div>
+        <div class="row2">
+          <div class="field"><label>粗细型号</label><input type="text" id="y-weight" value="${v('weight')}" placeholder="如：5股 / 4ply"></div>
+          <div class="field"><label>色号</label><input type="text" id="y-color" value="${v('colorNo')}" placeholder="如：#03 奶白"></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label>剩余量</label><input type="text" id="y-rem" value="${v('remaining')}" placeholder="如：3团 / 120g"></div>
+          <div class="field"><label>购买信息</label><input type="text" id="y-buy" value="${v('purchase')}" placeholder="店铺 / 价格 / 日期"></div>
+        </div>
+      </div>
+      <div class="modal-foot"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="y-save">保存</button></div>`);
+    $('#y-save').onclick = async () => {
+      const name = $('#y-name').value.trim(); if (!name) { toast('请填写名称'); return; }
+      const obj = { id: y ? y.id : DB.uid('yn'), name, weight: $('#y-weight').value, colorNo: $('#y-color').value, remaining: $('#y-rem').value, purchase: $('#y-buy').value, updatedAt: now() };
+      if (!y) obj.createdAt = now();
+      await DB.put('yarns', obj); await refreshAll(); closeModal(); renderInventory($('#content')); toast('已保存');
+    };
+  }
+
+  function openToolForm(id) {
+    const t = id ? state.tools.find(x => x.id === id) : null;
+    const v = (k) => t ? esc(t[k] || '') : '';
+    openModal(`
+      <div class="modal-head"><h2>${t ? '编辑工具' : '新增工具'}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="form-grid">
+        <div class="field"><label>类型</label><select id="t-type">${['钩针', '辅助工具'].map(x => `<option ${t && t.type === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div class="row2">
+          <div class="field"><label>型号 / 尺寸</label><input type="text" id="t-size" value="${v('size')}" placeholder="如：2.5mm / 4.0mm"></div>
+          <div class="field"><label>状态</label><input type="text" id="t-status" value="${v('status')}" placeholder="如：待用 / 弯曲"></div>
+        </div>
+      </div>
+      <div class="modal-foot"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn primary" id="t-save">保存</button></div>`);
+    $('#t-save').onclick = async () => {
+      const size = $('#t-size').value.trim(); if (!size) { toast('请填写型号'); return; }
+      const obj = { id: t ? t.id : DB.uid('tl'), type: $('#t-type').value, size, status: $('#t-status').value, updatedAt: now() };
+      if (!t) obj.createdAt = now();
+      await DB.put('tools', obj); await refreshAll(); closeModal(); renderInventory($('#content')); toast('已保存');
+    };
+  }
+
+  /* ================= 页面5：计算器 ================= */
+  function renderCalc(c) {
+    const projOpts = state.projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    c.innerHTML = `
+      <div class="page-head"><div><h1>钩织工具计算器</h1><div class="page-sub">均匀加/减针 · 收口分配 · 环形针数校验 · 草稿可绑定作品</div></div></div>
+      <div class="calc-tabs">
+        <button class="chip active" data-ctab="inc">均匀加针</button>
+        <button class="chip" data-ctab="dec">均匀减针</button>
+        <button class="chip" data-ctab="round">环形针数校验</button>
+        <button class="chip" data-ctab="close">收口方案</button>
+      </div>
+      <div id="calc-body"></div>`;
+    $$('[data-ctab]').forEach(b => b.onclick = () => { $$('[data-ctab]').forEach(x => x.classList.remove('active')); b.classList.add('active'); renderCalcTab(b.dataset.ctab, projOpts); });
+    renderCalcTab('inc', projOpts);
+  }
+
+  function renderCalcTab(tab, projOpts) {
+    const body = $('#calc-body');
+    let html = '';
+    if (tab === 'inc') {
+      html = `<div class="calc-card"><h3>均匀加针</h3>
+        <div class="row3">
+          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="6" min="1"></div>
+          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="24" min="1"></div>
+          <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+        </div>
+        <button class="btn primary" id="c-run">计算均匀加针</button>
+        <div id="c-out"></div></div>`;
+    } else if (tab === 'dec') {
+      html = `<div class="calc-card"><h3>均匀减针</h3>
+        <div class="row3">
+          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="24" min="1"></div>
+          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="12" min="0"></div>
+          <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+        </div>
+        <button class="btn primary" id="c-run">计算均匀减针</button>
+        <div id="c-out"></div></div>`;
+    } else if (tab === 'round') {
+      html = `<div class="calc-card"><h3>环形总针数校验</h3>
+        <div class="row3">
+          <div class="field"><label>每组针数</label><input type="number" id="c-pg" value="6" min="1"></div>
+          <div class="field"><label>重复组数</label><input type="number" id="c-rp" value="6" min="1"></div>
+          <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+        </div>
+        <button class="btn primary" id="c-run">校验</button>
+        <div id="c-out"></div></div>`;
+    } else if (tab === 'close') {
+      html = `<div class="calc-card"><h3>收口方案（镂空 / 锁针长针组合）</h3>
+        <div class="row3">
+          <div class="field"><label>总针数</label><input type="number" id="c-total" value="30" min="1"></div>
+          <div class="field"><label>收口孔数</label><input type="number" id="c-holes" value="6" min="1"></div>
+          <div class="field"><label>收口类型</label><select id="c-mode"><option value="ch">锁针镂空收口</option><option value="dc">锁针长针组合收口</option></select></div>
+        </div>
+        <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+        <button class="btn primary" id="c-run">生成收口方案</button>
+        <div id="c-out"></div></div>`;
+    }
+    body.innerHTML = html;
+
+    $('#c-run').onclick = async () => {
+      let r;
+      if (tab === 'inc') r = Calc.evenIncrease($('#c-start').value, $('#c-end').value);
+      else if (tab === 'dec') r = Calc.evenDecrease($('#c-start').value, $('#c-end').value);
+      else if (tab === 'round') r = Calc.roundValidate($('#c-pg').value, $('#c-rp').value);
+      else if (tab === 'close') r = Calc.closing($('#c-total').value, $('#c-holes').value, $('#c-mode').value);
+      const out = $('#c-out');
+      if (!r.ok) { out.innerHTML = `<div class="calc-result"><span style="color:#c4564f">⚠️ ${r.msg}</span></div>`; return; }
+      out.innerHTML = `<div class="calc-result">
+        <h4>${r.type}</h4>
+        <div class="big">${r.summary}</div>
+        <div class="pattern">${esc(r.compact)}</div>
+        <ol>${(r.steps || []).map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+        <button class="btn sage sm" id="c-save-draft">💾 保存草稿并绑定作品</button>
+      </div>`;
+      $('#c-save-draft').onclick = async () => {
+        const pid = $('#c-proj').value;
+        const draft = { id: DB.uid('cd'), projectId: pid, type: r.type, params: JSON.stringify(r), result: r.summary + ' | ' + r.compact, createdAt: now(), updatedAt: now() };
+        await DB.put('calcDrafts', draft);
+        if (pid) {
+          const p = state.projects.find(x => x.id === pid);
+          if (p) { p.calcDraftId = draft.id; await DB.put('projects', p); }
+        }
+        await refreshAll(); toast(pid ? '已保存并绑定作品' : '草稿已保存');
+      };
+    };
+  }
+
+  /* ================= 助理 ================= */
+  const WELCOME_MSG = `<div class="msg bot">嗨～我是你的钩织小助理 🧶<br>可以帮你<b>解释针法符号</b>、<b>算均匀加/减针</b>、<b>分配收口孔</b>。<br>试试：<br>· 解释 X<br>· 从6针加到24针<br>· 均匀减针 12 到 6</div>`;
+
+  let assistantReady = false;
+  function ensureAssistant() {
+    if (assistantReady) return;
+    assistantReady = true;
+    $('#assistant-body').innerHTML = WELCOME_MSG;
+    $('#assistant-send').onclick = sendAssistant;
+    $('#assistant-text').addEventListener('keydown', e => { if (e.key === 'Enter') sendAssistant(); });
+  }
+  function toggleAssistant() {
+    ensureAssistant();
+    const panel = $('#assistant-panel');
+    panel.hidden = !panel.hidden;
+  }
+  async function sendAssistant() {
+    ensureAssistant();
+    const inp = $('#assistant-text'); const text = inp.value.trim(); if (!text) return;
+    const body = $('#assistant-body');
+    body.innerHTML += `<div class="msg me">${esc(text)}</div>`;
+    inp.value = '';
+    const res = await Assistant.handle(text);
+    body.innerHTML += `<div class="msg bot">${res.html}</div>`;
+    body.scrollTop = body.scrollHeight;
+  }
+  // 启动时即绑定，确保即使面板被意外显示也能正常发送/输入
+  ensureAssistant();
+  $('#btn-assistant').onclick = toggleAssistant;
+  const closeAssistant = (e) => {
+    if (e) e.stopPropagation();
+    $('#assistant-panel').hidden = true;
+  };
+  $('#assistant-close').onclick = closeAssistant;
+  // 点击面板外部关闭
+  document.addEventListener('click', (e) => {
+    const p = $('#assistant-panel');
+    if (!p.hidden && !p.contains(e.target) && !e.target.closest('#btn-assistant')) closeAssistant(e);
+  });
+  // Esc 关闭
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#assistant-panel').hidden) closeAssistant(e);
+  });
+
+  /* ================= 导出备份 ================= */
+  $('#btn-export').onclick = () => {
+    openModal(`
+      <div class="modal-head"><h2>备份与恢复</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <p style="color:#8A7E72;font-size:13.5px">建议定期导出，防止数据丢失。Excel(.xls) 可直接用表格软件打开；JSON 为完整备份（含图片），可用于跨设备恢复。导入会<b>覆盖</b>当前全部数据。</p>
+      <div class="modal-foot">
+        <button class="btn sage" id="exp-xls">⬇ 导出 Excel(.xls)</button>
+        <button class="btn lav" id="exp-json">⬇ 导出 JSON</button>
+        <button class="btn butter" id="imp-json">⬆ 导入 JSON 恢复</button>
+        <input type="file" id="imp-file" accept="application/json,.json" hidden>
+      </div>`);
+    $('#exp-xls').onclick = () => { exportXLS(); closeModal(); };
+    $('#exp-json').onclick = () => { exportJSON(); closeModal(); };
+    $('#imp-json').onclick = () => $('#imp-file').click();
+    $('#imp-file').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      if (!confirm('导入将覆盖当前全部数据，确定继续？建议先导出当前备份。')) return;
+      try {
+        const text = await f.text();
+        const data = JSON.parse(text);
+        const keys = ['projects', 'stitches', 'diagrams', 'yarns', 'tools', 'calcDrafts'];
+        for (const k of keys) {
+          await DB.clear(k);
+          for (const item of (data[k] || [])) await DB.put(k, item);
+        }
+        await refreshAll(); closeModal(); go('archive'); showSafetyBanner(); toast('已从备份恢复');
+      } catch (err) { alert('导入失败：' + err.message); }
+    };
+  };
+
+  function tableToRows(title, headers, rows) {
+    let h = `<h3 style="margin:14px 0 4px;color:#D98B83">${title}</h3><table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;width:100%;font-size:12px">`;
+    h += '<tr style="background:#F3E9DC">' + headers.map(x => `<th>${esc(x)}</th>`).join('') + '</tr>';
+    h += rows.map(r => '<tr>' + r.map(x => `<td>${esc(x)}</td>`).join('') + '</tr>').join('');
+    return h + '</table>';
+  }
+
+  function exportXLS() {
+    const sections = [];
+    sections.push(tableToRows('作品档案库', ['名称', '状态', '开工', '完成', '尺寸', '线材', '色号', '用量', '钩针', '进度', '灵感'],
+      state.projects.map(p => [p.name, p.status, fmtDate(p.startDate), fmtDate(p.endDate), p.size, p.yarnModel, p.colorNo, p.yarnUsage, p.hookSize, (p.progressCurrent || 0) + '/' + (p.progressTotal || 0) + (p.progressUnit || ''), p.inspiration])));
+    sections.push(tableToRows('针法库', ['符号', '名称', '说明', '提示'],
+      state.stitches.map(s => [s.symbol, s.name, s.instruction, s.tip])));
+    sections.push(tableToRows('图纸图解', ['名称', '模式', '行×列', '关联作品'],
+      state.diagrams.map(d => [d.name, d.mode === 'round' ? '圈钩' : '片钩', d.rows + '×' + d.cols, d.linkedProjectId])));
+    sections.push(tableToRows('线材库存', ['名称', '型号', '色号', '剩余', '购买'],
+      state.yarns.map(y => [y.name, y.weight, y.colorNo, y.remaining, y.purchase])));
+    sections.push(tableToRows('工具库存', ['类型', '型号', '状态'],
+      state.tools.map(t => [t.type, t.size, t.status])));
+    sections.push(tableToRows('计算草稿', ['类型', '结果', '绑定作品'],
+      state.drafts.map(d => [d.type, d.result, d.projectId])));
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body>${sections.join('')}</body></html>`;
+    downloadBlob(new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' }), '钩织工作台备份.xls');
+    toast('Excel 已导出');
+  }
+
+  function exportJSON() {
+    const data = {
+      exportedAt: new Date().toISOString(), app: '钩织手作工作台',
+      projects: state.projects, stitches: state.stitches, diagrams: state.diagrams,
+      yarns: state.yarns, tools: state.tools, calcDrafts: state.drafts
+    };
+    localStorage.setItem('hb_exported', '1');
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), '钩织工作台备份.json');
+    toast('JSON 已导出');
+  }
+
+  /* ================= 数据安全提示条 ================= */
+  function closeBanner() { const b = document.getElementById('safe-banner'); if (b) b.hidden = true; }
+  function showSafetyBanner() {
+    const b = document.getElementById('safe-banner'); if (!b) return;
+    const usedBefore = localStorage.getItem('hb_used_before') === '1';
+    const hasExported = localStorage.getItem('hb_exported') === '1';
+    if (state.projects.length === 0 && usedBefore) {
+      b.className = 'safe-banner warn';
+      b.innerHTML = `⚠️ 这是一个新地址，你之前的作品可能不在这里。若导出过 JSON 备份，<button class="link-btn" id="sb-import">点此导入恢复</button>；若没备份且旧链接还能开，请先去旧链接导出。` +
+        `<button class="sb-close" title="不再提醒">✕</button>`;
+      b.hidden = false;
+      const ib = document.getElementById('sb-import');
+      if (ib) ib.onclick = () => { closeBanner(); $('#btn-export').click(); };
+    } else if (state.projects.length > 0 && !hasExported) {
+      b.className = 'safe-banner info';
+      b.innerHTML = `💡 你的 ${state.projects.length} 个作品已存在本浏览器。建议<button class="link-btn" id="sb-export">导出一份 JSON 备份</button>到电脑，换链接 / 换设备都不怕丢。` +
+        `<button class="sb-close" title="不再提醒">✕</button>`;
+      b.hidden = false;
+      const eb = document.getElementById('sb-export');
+      if (eb) eb.onclick = () => { localStorage.setItem('hb_exported', '1'); closeBanner(); $('#btn-export').click(); };
+    } else {
+      b.hidden = true;
+    }
+    const x = b.querySelector('.sb-close');
+    if (x) x.onclick = closeBanner;
+  }
+
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /* ================= 工具函数 ================= */
+  function fileToDataURL(input) {
+    return new Promise((resolve) => {
+      const f = input.files && input.files[0]; if (!f) return resolve('');
+      const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => resolve(''); r.readAsDataURL(f);
+    });
+  }
+  async function confirmDelete(type, name, onOk) {
+    if (confirm(`确定删除${type}「${name}」吗？此操作不可撤销。`)) { await onOk(); }
+  }
+
+  /* ================= 初始化 ================= */
+  (async function init() {
+    await DB.open();
+    await DB.ensureStitchLibrary();
+    await refreshAll();
+    go('archive');
+    showSafetyBanner();
+    // 暴露给内联 onclick
+    window.closeModal = closeModal;
+  })();
+})();

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>钩织手作工作台</title>
+  <link rel="stylesheet" href="styles.css?v=20260908d" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧶</text></svg>" />
+</head>
+<body>
+  <!-- 顶部栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">🧶</span>
+      <div class="brand-text">
+        <strong>钩织手作工作台</strong>
+        <small>你的个人手作管理小窝</small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost" id="btn-export" title="导出全部数据为 Excel / JSON 备份">⬇ 备份</button>
+      <button class="btn ghost" id="btn-assistant" title="呼叫内置助理">💬 助理</button>
+    </div>
+  </header>
+
+  <!-- 数据安全提示条（换链接/未备份时提醒） -->
+  <div class="safe-banner" id="safe-banner" hidden></div>
+
+  <!-- 侧边 / 底部导航 -->
+  <nav class="sidenav" id="sidenav">
+    <button class="nav-item active" data-page="archive"><span class="ni">📚</span><span class="nl">作品档案库</span></button>
+    <button class="nav-item" data-page="stitches"><span class="ni">🧷</span><span class="nl">针法库</span></button>
+    <button class="nav-item" data-page="diagram"><span class="ni">✏️</span><span class="nl">图纸图解</span></button>
+    <button class="nav-item" data-page="inventory"><span class="ni">🧺</span><span class="nl">线材&工具</span></button>
+    <button class="nav-item" data-page="calc"><span class="ni">🧮</span><span class="nl">计算器</span></button>
+  </nav>
+
+  <main class="content" id="content">
+    <!-- 各页面由 JS 渲染 -->
+  </main>
+
+  <!-- 通用弹窗容器 -->
+  <div class="modal-mask" id="modal-mask" hidden>
+    <div class="modal" id="modal"><!-- 动态内容 --></div>
+  </div>
+
+  <!-- 助理面板 -->
+  <div class="assistant-panel" id="assistant-panel" hidden>
+    <div class="assistant-head">
+      <span>🧶 钩织助理</span>
+      <button class="icon-btn" id="assistant-close" type="button" title="关闭" onclick="document.getElementById('assistant-panel').hidden=true">✕</button>
+    </div>
+    <div class="assistant-body" id="assistant-body"></div>
+    <div class="assistant-input">
+      <input id="assistant-text" placeholder="问问助理：解释 CH、从6针加到24针…" />
+      <button class="btn primary" id="assistant-send">发送</button>
+    </div>
+  </div>
+
+  <!-- 轻提示 -->
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="db.js?v=20260908d"></script>
+  <script src="calc.js?v=20260908d"></script>
+  <script src="assistant.js?v=20260908d"></script>
+  <script src="ocr.js?v=20260908d"></script>
+  <script src="app.js?v=20260908d"></script>
+</body>
+</html>
