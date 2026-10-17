@@ -13,6 +13,7 @@
     projects: [], stitches: [], diagrams: [], yarns: [], tools: [], drafts: [],
     activeDiagram: null, // 当前编辑的图解对象（未保存）
     selectedSym: 'X',
+    symMode: 'text', // 图解符号显示模式：text=文字符号 glyph=图形符号（数据始终存文字符号）
     annotMode: false
   };
 
@@ -496,8 +497,9 @@
   function renderStitches(c) {
     const cards = state.stitches.map(s => {
       const used = state.projects.filter(p => (p.stitchIds || []).includes(s.id));
+      const glyph = Glyph.has(s.symbol) ? Glyph.svg(s.symbol, 30) : '<span class="glyph-none">·</span>';
       return `<div class="stitch-card" data-id="${s.id}">
-        <div class="sym">${esc(s.symbol)}</div>
+        <div class="sym-row"><span class="sym">${esc(s.symbol)}</span><span class="glyph-box" title="图解符号">${glyph}</span></div>
         <h4>${esc(s.name)}</h4>
         <p>${esc(s.instruction)}</p>
         <div class="used-by">💡 ${esc(s.tip)}</div>
@@ -553,8 +555,9 @@
   function openStitchDetail(id) {
     const s = state.stitches.find(x => x.id === id); if (!s) return;
     const used = state.projects.filter(p => (p.stitchIds || []).includes(s.id));
+    const detailGlyph = Glyph.has(s.symbol) ? `<span class="glyph-box detail-glyph" title="图解符号">${Glyph.svg(s.symbol, 34)}</span>` : '';
     openModal(`
-      <div class="modal-head"><h2>${esc(s.symbol)} · ${esc(s.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <div class="modal-head"><h2>${detailGlyph}${esc(s.symbol)} · ${esc(s.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
       <div class="detail-section">
         <h3>操作说明</h3><div class="note-box">${esc(s.instruction) || '（未填写）'}</div>
         <h3 style="margin-top:12px">💡 小提示</h3><div class="note-box">${esc(s.tip) || '—'}</div>
@@ -598,8 +601,11 @@
     state.activeDiagram = JSON.parse(JSON.stringify(d));
     const draw = () => {
       const dd = state.activeDiagram;
-      const symBtns = ['CH', 'X', 'V', 'A', 'W', 'M', 'T', 'TV', 'TA', 'TW', 'TM', 'F', 'FV', 'FA', 'FW', 'FM', 'E', 'EV', 'EA', 'EW', 'EM', 'SL', 'K', 'BLO', 'FLO', 'G', 'Q', 'N', 'NX', 'NT', 'NF', 'WX', 'WT']
-        .map(s => `<button class="sym-btn ${state.selectedSym === s ? 'sel' : ''}" data-sym="${s}">${s}</button>`).join('');
+      const SYMS = ['CH', 'X', 'V', 'A', 'W', 'M', 'T', 'TV', 'TA', 'TW', 'TM', 'F', 'FV', 'FA', 'FW', 'FM', 'E', 'EV', 'EA', 'EW', 'EM', 'SL', 'K', 'BLO', 'FLO', 'G', 'Q', 'N', 'NX', 'NT', 'NF', 'WX', 'WT'];
+      const symBtns = SYMS.map(s => {
+        const label = state.symMode === 'glyph' && Glyph.has(s) ? Glyph.svg(s, 26) : s;
+        return `<button class="sym-btn ${state.selectedSym === s ? 'sel' : ''}" data-sym="${s}" title="${s}">${label}</button>`;
+      }).join('');
       const projOpts = state.projects.map(p => `<option value="${p.id}" ${dd.linkedProjectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
       let canvas;
       if (dd.image) {
@@ -622,6 +628,11 @@
           <button class="btn ghost sm" id="dg-img">导入参考图</button>
           <input type="file" id="dg-img-file" accept="image/*" hidden>
         </div>
+        <div class="sym-mode-row">
+          <button class="btn sm ${state.symMode === 'text' ? 'primary' : 'ghost'}" id="mode-text">Aa 文字符号</button>
+          <button class="btn sm ${state.symMode === 'glyph' ? 'primary' : 'ghost'}" id="mode-glyph">✧ 图形符号</button>
+          <span class="hint">两种只是显示方式，保存的数据相同，随时可切换</span>
+        </div>
         <div class="symbol-palette" id="sym-palette">${symBtns}</div>
         <div class="hint" style="margin-bottom:6px">选中符号后点击格子放置；再次点同符号可清除。当前选中：<b id="cur-sym">${state.selectedSym}</b>　清空：<button class="btn ghost sm" id="dg-clear">清空格子</button>　导出：<button class="btn lav sm" id="dg-export">导出 PNG</button></div>
         <div id="dg-canvas">${canvas}</div>
@@ -632,6 +643,8 @@
         </div>`, true);
 
       $$('#sym-palette .sym-btn').forEach(b => b.onclick = () => { state.selectedSym = b.dataset.sym; $('#cur-sym').textContent = state.selectedSym; $$('#sym-palette .sym-btn').forEach(x => x.classList.toggle('sel', x === b)); });
+      $('#mode-text').onclick = () => { if (state.symMode !== 'text') { state.symMode = 'text'; draw(); } };
+      $('#mode-glyph').onclick = () => { if (state.symMode !== 'glyph') { state.symMode = 'glyph'; draw(); } };
       $('#dg-name').oninput = (e) => dd.name = e.target.value;
       $('#dg-mode').onchange = (e) => { dd.mode = e.target.value; };
       $('#dg-resize').onclick = () => {
@@ -687,7 +700,8 @@
       html += `<div class="cell row-label">${label}</div>`;
       for (let j = 0; j < dd.cols; j++) {
         const v = dd.cells[i] ? dd.cells[i][j] : '';
-        html += `<div class="cell ${v ? 'filled' : ''}" data-r="${i}" data-c="${j}">${esc(v)}</div>`;
+        const content = v ? (state.symMode === 'glyph' && Glyph.has(v) ? Glyph.svg(v, 24) : esc(v)) : '';
+        html += `<div class="cell ${v ? 'filled' : ''}" data-r="${i}" data-c="${j}">${content}</div>`;
       }
     }
     html += '</div>';
@@ -709,7 +723,11 @@
         const x = pad + j * cell, y = pad + i * cell;
         ctx.strokeRect(x, y, cell, cell);
         const v = dd.cells[i] ? dd.cells[i][j] : '';
-        if (v) ctx.fillText(v, x + cell / 2, y + cell / 2);
+        if (v && state.symMode === 'glyph' && Glyph.has(v)) {
+          Glyph.paint(ctx, v, x + cell / 2, y + cell / 2, 32, '#B85C5C');
+        } else if (v) {
+          ctx.fillText(v, x + cell / 2, y + cell / 2);
+        }
       }
     }
     const a = document.createElement('a');
@@ -820,19 +838,21 @@
     if (tab === 'inc') {
       html = `<div class="calc-card"><h3>均匀加针</h3>
         <div class="row3">
-          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="6" min="1"></div>
-          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="24" min="1"></div>
-          <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="24" min="1"></div>
+          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="36" min="1"></div>
+          <div class="field"><label>针法类型</label><select id="c-stitch"><option value="X">短针（X / V）</option><option value="T">中长针（T / TV）</option><option value="F">长针（F / FV）</option><option value="E">长长针（E / EV）</option></select></div>
         </div>
+        <div class="field" style="max-width:280px"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
         <button class="btn primary" id="c-run">计算均匀加针</button>
         <div id="c-out"></div></div>`;
     } else if (tab === 'dec') {
       html = `<div class="calc-card"><h3>均匀减针</h3>
         <div class="row3">
-          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="24" min="1"></div>
-          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="12" min="0"></div>
-          <div class="field"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
+          <div class="field"><label>起始针数</label><input type="number" id="c-start" value="36" min="1"></div>
+          <div class="field"><label>目标针数</label><input type="number" id="c-end" value="24" min="0"></div>
+          <div class="field"><label>针法类型</label><select id="c-stitch"><option value="X">短针（X / A）</option><option value="T">中长针（T / TA）</option><option value="F">长针（F / FA）</option><option value="E">长长针（E / EA）</option></select></div>
         </div>
+        <div class="field" style="max-width:280px"><label>绑定作品（可选）</label><select id="c-proj"><option value="">不绑定</option>${projOpts}</select></div>
         <button class="btn primary" id="c-run">计算均匀减针</button>
         <div id="c-out"></div></div>`;
     } else if (tab === 'round') {
@@ -859,8 +879,8 @@
 
     $('#c-run').onclick = async () => {
       let r;
-      if (tab === 'inc') r = Calc.evenIncrease($('#c-start').value, $('#c-end').value);
-      else if (tab === 'dec') r = Calc.evenDecrease($('#c-start').value, $('#c-end').value);
+      if (tab === 'inc') r = Calc.evenIncrease($('#c-start').value, $('#c-end').value, ($('#c-stitch') || {}).value || 'X');
+      else if (tab === 'dec') r = Calc.evenDecrease($('#c-start').value, $('#c-end').value, ($('#c-stitch') || {}).value || 'X');
       else if (tab === 'round') r = Calc.roundValidate($('#c-pg').value, $('#c-rp').value);
       else if (tab === 'close') r = Calc.closing($('#c-total').value, $('#c-holes').value, $('#c-mode').value);
       const out = $('#c-out');
@@ -869,6 +889,12 @@
         <h4>${r.type}</h4>
         <div class="big">${r.summary}</div>
         <div class="pattern">${esc(r.compact)}</div>
+        ${r.patternSym ? `<div class="pattern-sym-block">
+          <div class="ps-label">示例钩织方案（符号 + 文字）</div>
+          <div class="ps-sym">${esc(r.patternSym)}</div>
+          <div class="ps-text">${esc(r.patternText)}</div>
+          <div class="ps-legend">${esc(r.legend)}</div>
+        </div>` : ''}
         <ol>${(r.steps || []).map(x => `<li>${esc(x)}</li>`).join('')}</ol>
         <button class="btn sage sm" id="c-save-draft">💾 保存草稿并绑定作品</button>
       </div>`;

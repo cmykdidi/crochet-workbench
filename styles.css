@@ -158,6 +158,18 @@ textarea{resize:vertical;min-height:80px;line-height:1.5}
 .stitch-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow-sm);padding:16px;cursor:pointer;transition:.18s;border:1px solid #fff}
 .stitch-card:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
 .stitch-card .sym{display:inline-grid;place-items:center;width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#FFF3EC,#FDEFE2);font-weight:800;color:var(--rose-deep);font-size:18px;margin-bottom:8px}
+.sym-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.sym-row .sym{margin-bottom:0}
+.glyph-box{display:inline-grid;place-items:center;width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#F3F0FA,#EDE8F5);color:#7A5FA8}
+.glyph-box svg{display:block}
+.glyph-none{color:#C9BBA6;font-size:18px;font-weight:800}
+.detail-glyph{width:46px;height:46px;margin-right:8px;vertical-align:middle;display:inline-grid}
+.modal-head h2{display:flex;align-items:center;gap:6px}
+.sym-mode-row{display:flex;align-items:center;gap:8px;margin:10px 0 2px}
+.sym-mode-row .hint{font-size:12px}
+.sym-btn{display:inline-grid;place-items:center}
+.sym-btn svg{display:block}
+.cell svg{display:block}
 .stitch-card h4{margin:0 0 4px;font-size:15px}
 .stitch-card p{margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.5}
 .used-by{margin-top:8px;font-size:11.5px;color:var(--ink-soft)}
@@ -182,6 +194,11 @@ textarea{resize:vertical;min-height:80px;line-height:1.5}
 .calc-result .big{font-size:22px;font-weight:800;color:var(--ink);margin:6px 0}
 .calc-result ol{margin:8px 0 0;padding-left:20px;line-height:1.7;font-size:14px}
 .calc-result .pattern{font-family:"SF Mono",Consolas,monospace;background:#fff;border-radius:10px;padding:10px;font-size:13px;line-height:1.6;word-break:break-all;margin-top:8px}
+.pattern-sym-block{background:linear-gradient(135deg,#FFF1F4,#EAF4E4);border:1px solid var(--rose);border-radius:12px;padding:14px 16px;margin-top:12px}
+.pattern-sym-block .ps-label{font-size:12px;font-weight:700;color:var(--rose-deep);letter-spacing:.5px;margin-bottom:6px}
+.pattern-sym-block .ps-sym{font-family:"SF Mono",Consolas,monospace;font-size:20px;font-weight:800;color:var(--ink);line-height:1.6;word-break:break-all}
+.pattern-sym-block .ps-text{font-size:14px;color:var(--ink);line-height:1.7;margin-top:8px}
+.pattern-sym-block .ps-legend{font-size:12.5px;color:var(--ink-soft);margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
 
 /* 库存 */
 .inv-section{margin-bottom:26px}
