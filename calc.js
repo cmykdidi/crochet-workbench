@@ -2,49 +2,85 @@
 const Calc = (function () {
   const plural = (n, w) => `${n}${w}`;
 
-  // 均匀加针：将起始 S 个针目，每个展开为 k 针（k=m 或 m+1），总和 = E
-  function evenIncrease(start, end) {
+  // 针法符号映射：基针 → 加针 / 减针符号
+  const STITCH_MAP = {
+    X: { name: '短针',   base: 'X',  inc: 'V',  dec: 'A'  },
+    T: { name: '中长针', base: 'T',  inc: 'TV', dec: 'TA' },
+    F: { name: '长针',   base: 'F',  inc: 'FV', dec: 'FA' },
+    E: { name: '长长针', base: 'E',  inc: 'EV', dec: 'EA' }
+  };
+
+  // 由分组参数生成「符号方案 + 文字说明 + 图例」
+  // g: 每组操作前的基础针数；r: 间隔为 g+1 的组数；nOp: 操作(加/减针)总次数
+  function buildScheme(g, r, nOp, baseSym, opSym, opName, baseName, start, end, verb) {
+    const unitInner = (cnt) => (cnt > 0 ? `${baseSym}${cnt > 1 ? '×' + cnt : ''}, ` : '') + opSym;
+    let sym;
+    if (r === 0) {
+      sym = `${nOp} × ( ${unitInner(g)} )`;
+    } else {
+      sym = `${nOp - r} × ( ${unitInner(g)} )，` + (r > 0 ? `${r} × ( ${unitInner(g + 1)} )` : '');
+    }
+    let text;
+    if (r === 0) {
+      text = `重复 ${nOp} 次「${g > 0 ? g + ' 针' + baseName + '，' : ''}1 次${opName}（${opSym}）」，共${verb} ${nOp} 针，由 ${start} 针${verb === '加' ? '增至' : '减至'} ${end} 针。`;
+    } else {
+      text = `主要重复 ${nOp - r} 次「${g > 0 ? g + ' 针' + baseName + '，' : ''}1 次${opName}（${opSym}）」；另有 ${r} 次「${(g + 1)} 针${baseName}，1 次${opName}（${opSym}）」，共${verb} ${nOp} 针，由 ${start} 针${verb === '加' ? '增至' : '减至'} ${end} 针。`;
+    }
+    const legend = `${baseSym}＝${baseName}（占 1 针）　${opSym}＝${opName}（同一针目钩 2 针，${verb === '加' ? '该处 +1 针' : '2 针并作 1 针'}）`;
+    return { sym, text, legend };
+  }
+
+  // 均匀加针：将起始 S 个针目，均匀插入 inc 次加针
+  function evenIncrease(start, end, stitchType) {
     start = Math.round(+start); end = Math.round(+end);
     if (!start || !end || start <= 0 || end <= 0) return { ok: false, msg: '请输入大于 0 的针数' };
     if (end <= start) return { ok: false, msg: '目标针数需大于起始针数' };
     const inc = end - start;
-    const m = Math.floor(end / start);     // 每个针目基础展开针数
-    const extra = end % start;            // 多展开 1 针的针目数
-    const same = start - extra;
-    let compact;
-    if (extra === 0) compact = `（${m}针同针目）×${start} 次`;
-    else compact = `（${m}针同针目）×${same} 次，（${m + 1}针同针目）×${extra} 次`;
+    const st = STITCH_MAP[stitchType] || STITCH_MAP.X;
+    const opName = st.name + '加针';
+    const nBase = start - inc;                 // 作为“基础针”的针目数
+    const g = Math.floor(nBase / inc);         // 每组加针前的基础针数
+    const r = nBase % inc;                     // 间隔为 g+1 的组数
+    const sch = buildScheme(g, r, inc, st.base, st.inc, opName, st.name, start, end, '加');
+    const compact = `（${st.base}×${g}${st.inc}）×${inc} 次` + (r ? `，（${st.base}×${g + 1}${st.inc}）×${r} 次` : '');
     const steps = [
-      `将起始的 ${start} 个针目，每个展开为 ${m} 或 ${m + 1} 针（同针目内连续钩）`,
-      `其中 ${extra} 个针目展开为 ${m + 1} 针，其余 ${same} 个展开为 ${m} 针`,
+      `将起始的 ${start} 个针目，均匀插入 ${inc} 次${opName}（${st.inc}）`,
+      `每 ${g} 个基础针目后做 1 次${opName}` + (r ? `，其中 ${r} 处间隔为 ${g + 1} 个` : ''),
       `合计 ${start} 针目 → ${end} 针（均匀加 ${inc} 针）`
     ];
-    return { ok: true, type: '均匀加针', inc, start, end, compact, steps, summary: `${start} 针目均匀加至 ${end} 针` };
+    return { ok: true, type: '均匀加针', inc, start, end, stitch: st, stitchName: st.name,
+      compact, steps, summary: `${start} 针均匀加至 ${end} 针`,
+      patternSym: sch.sym, patternText: sch.text, legend: sch.legend };
   }
 
   // 均匀减针：D=S-E 次减针，均匀分布在 S 针中
-  function evenDecrease(start, end) {
+  function evenDecrease(start, end, stitchType) {
     start = Math.round(+start); end = Math.round(+end);
     if (!start || !end || start <= 0 || end <= 0) return { ok: false, msg: '请输入大于 0 的针数' };
     if (end >= start) return { ok: false, msg: '目标针数需小于起始针数' };
     if (end < 0) return { ok: false, msg: '目标针数不能为负' };
     const dec = start - end;
-    const P = 2 * end - start;  // 减针之间保留的短针总数
-    if (P < 0) {
-      return {
-        ok: true, type: '均匀减针', dec, start, end, compact: `（减针）×${dec} 次（本圈减针较多，建议连续并针收拢）`,
-        steps: [`本圈由 ${start} 减至 ${end}，需 ${dec} 次减针`, `减针超过半数，建议在相邻针目连续并针（如 dc2tog / sc2tog 连用）`],
-        summary: `${start} 针均匀减至 ${end} 针`
-      };
+    const st = STITCH_MAP[stitchType] || STITCH_MAP.X;
+    const opName = st.name + '减针';
+    const nBase = start - 2 * dec;             // 平针数（每个减针消耗 2 针）
+    if (nBase < 0) {
+      const sch = { sym: `（${st.dec}）×${dec} 次（密集）`, text: `本圈由 ${start} 减至 ${end}，需 ${dec} 次${opName}，减针超过半数，建议在相邻针目连续并针收拢。`, legend: `${st.dec}＝${opName}` };
+      return { ok: true, type: '均匀减针', dec, start, end, stitch: st, stitchName: st.name,
+        compact: `（${st.dec}）×${dec} 次（本圈减针较多，建议连续并针收拢）`,
+        steps: [`本圈由 ${start} 减至 ${end}，需 ${dec} 次${opName}`, `减针超过半数，建议在相邻针目连续并针（${st.dec} 连用）`],
+        summary: `${start} 针均匀减至 ${end} 针`, patternSym: sch.sym, patternText: sch.text, legend: sch.legend };
     }
-    const q = Math.floor(P / dec);   // 每组减针前的短针数
-    const r = P % dec;
-    const compact = q > 0 ? `（${q}针,减针）×${dec} 次` + (r > 0 ? `，余 ${r}针` : '') : `（减针）×${dec} 次`;
+    const g = Math.floor(nBase / dec);
+    const r = nBase % dec;
+    const sch = buildScheme(g, r, dec, st.base, st.dec, opName, st.name, start, end, '减');
+    const compact = `（${st.base}×${g}${st.dec}）×${dec} 次` + (r ? `，（${st.base}×${g + 1}${st.dec}）×${r} 次` : '');
     const steps = [
       `本圈共减 ${dec} 针，由 ${start} → ${end}`,
-      `每 ${q} 针短针后做 1 次减针，重复 ${dec} 次` + (r > 0 ? `，最后余 ${r} 针` : '')
+      `每 ${g} 个${st.name}后做 1 次${opName}` + (r ? `，其中 ${r} 处间隔为 ${g + 1} 个` : '')
     ];
-    return { ok: true, type: '均匀减针', dec, start, end, compact, steps, summary: `${start} 针均匀减至 ${end} 针` };
+    return { ok: true, type: '均匀减针', dec, start, end, stitch: st, stitchName: st.name,
+      compact, steps, summary: `${start} 针均匀减至 ${end} 针`,
+      patternSym: sch.sym, patternText: sch.text, legend: sch.legend };
   }
 
   // 环形总针数校验：给定“每组针数”和“重复次数”
