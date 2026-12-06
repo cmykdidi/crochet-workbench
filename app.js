@@ -32,7 +32,13 @@
     m.innerHTML = html;
     mask.hidden = false;
   }
-  function closeModal() { $('#modal-mask').hidden = true; $('#modal').innerHTML = ''; }
+  function closeModal() {
+    $('#modal-mask').hidden = true; $('#modal').innerHTML = '';
+    if (typeof pixelImportPasteHandler !== 'undefined' && pixelImportPasteHandler) {
+      document.removeEventListener('paste', pixelImportPasteHandler);
+      pixelImportPasteHandler = null;
+    }
+  }
   $('#modal-mask').addEventListener('click', (e) => { if (e.target.id === 'modal-mask') closeModal(); });
 
   async function refreshAll() {
@@ -956,6 +962,7 @@
   }
 
   /* ===== PNG 反向识别导入（新建图解，绝不覆盖已有图解） ===== */
+  let pixelImportPasteHandler = null; // 粘贴监听，打开向导时重绑、关闭后自清理
   function hexToRgb(hex) {
     const s = String(hex || '').replace('#', '');
     return [parseInt(s.slice(0, 2), 16) || 0, parseInt(s.slice(2, 4), 16) || 0, parseInt(s.slice(4, 6), 16) || 0];
@@ -971,19 +978,22 @@
     return { index: bi, dist: Math.sqrt(bd) };
   }
   function openPixelImport() {
-    const legend = MORANDI.map(x => ({ ...x }));
+    const legend = MORANDI.map(x => ({ ...x })); // 完整莫兰迪色板（匹配基准）
     let img = null, cells = null, stats = null;
+    let usedLegend = legend; // 识别后只保留实际用到的颜色（不自动填补未用色）
 
     openModal(`
       <div class="modal-head"><h2>⬆ 从 PNG 导入像素图解</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
       <p class="hint" style="line-height:1.75;margin:4px 0 12px">
         导入后会<b>新建一张图解</b>，不会覆盖你已有的任何图解，确认无误后点「保存图解」才真正入库。<br>
-        支持本工作台导出的 PNG，也支持其他像素图：颜色自动匹配到最接近的莫兰迪色，白色/透明视为空格。
+        可选文件或<b>直接 Ctrl+V 粘贴</b>图片；颜色匹配到最接近的莫兰迪色，白色/透明视为空格。<br>
+        <b>图例只保留图中实际用到的颜色</b>，不会自动填满 12 色。
       </p>
       <div class="pximp-pick">
         <label class="btn sage sm" for="pximp-file">① 选择图片</label>
         <input type="file" id="pximp-file" accept="image/png,image/jpeg,image/webp" hidden>
-        <span class="hint" id="pximp-fname">尚未选择文件</span>
+        <span class="hint">或 Ctrl+V 粘贴</span>
+        <span class="hint" id="pximp-fname">尚未选择图片</span>
       </div>
       <div id="pximp-body" hidden>
         <div class="pximp-preview"><img id="pximp-img" alt="待导入图片预览"></div>
@@ -1011,9 +1021,12 @@
       let rects = '';
       for (let r = 0; r < cells.length; r++) for (let c = 0; c < cells[r].length; c++) {
         const v = cells[r][c];
-        if (v >= 0) rects += `<rect x="${c * step}" y="${r * step}" width="${step}" height="${step}" fill="${legend[v].color}"/>`;
+        if (v >= 0) rects += `<rect x="${c * step}" y="${r * step}" width="${step}" height="${step}" fill="${usedLegend[v].color}"/>`;
       }
-      $('#pximp-result').innerHTML = `<svg viewBox="0 0 ${stats.cols * step} ${stats.rows * step}" style="max-width:100%;height:auto;background:#FFFDF9;border:1px solid #E7DBCC;border-radius:6px">${rects}</svg>`;
+      const swatches = usedLegend.map(col =>
+        `<span title="${esc(col.label || '')}" style="display:inline-block;width:16px;height:16px;background:${col.color};border:1px solid #E7DBCC;border-radius:3px;margin:2px"></span>`).join('');
+      $('#pximp-result').innerHTML = `<svg viewBox="0 0 ${stats.cols * step} ${stats.rows * step}" style="max-width:100%;height:auto;background:#FFFDF9;border:1px solid #E7DBCC;border-radius:6px">${rects}</svg>` +
+        `<div style="margin-top:6px;font-size:12px;color:#8A7E72">图例（${usedLegend.length} 色）：${swatches}</div>`;
     };
     const analyze = () => {
       if (!img) return;
@@ -1043,20 +1056,25 @@
         if (m.dist > maxDist) maxDist = m.dist;
         cells[r][c] = m.index;
       }
-      stats = { blank, far, maxDist: Math.round(maxDist), rows, cols };
-      $('#pximp-stat').innerHTML = `识别 ${rows}×${cols} 格：空白 ${blank} 格` +
-        (far ? `，<span style="color:#B08D80">${far} 格颜色偏差较大（已取最接近色）</span>` : '，颜色均已匹配') +
+      // 图例压缩：只保留实际用到的颜色，重新映射索引（不自动填补未用色）
+      const usedIdx = [...new Set(cells.flat().filter(v => v >= 0))].sort((a, b) => a - b);
+      usedLegend = usedIdx.map(i => ({ ...legend[i] }));
+      const remap = new Map(usedIdx.map((oldIdx, newIdx) => [oldIdx, newIdx]));
+      cells = cells.map(row => row.map(v => v < 0 ? -1 : remap.get(v)));
+      stats = { blank, far, maxDist: Math.round(maxDist), rows, cols, colorCount: usedIdx.length };
+      $('#pximp-stat').innerHTML = `识别 ${rows}×${cols} 格：${usedIdx.length} 种颜色、空白 ${blank} 格` +
+        (far ? `，<span style="color:#B08D80">${far} 格颜色偏差较大（已取最接近色）</span>` : '') +
         `。若对不齐，调整行列数 / 边距 / 格子大小。`;
       renderResult();
     };
 
-    $('#pximp-file').onchange = (e) => {
-      const f = e.target.files && e.target.files[0]; if (!f) return;
+    const loadImage = (f, label) => {
+      if (!f || !/^image\//.test(f.type || '')) { alert('请选择图片文件（PNG/JPG）'); return; }
       const url = URL.createObjectURL(f);
       const im = new Image();
       im.onload = () => {
         img = im;
-        $('#pximp-fname').textContent = f.name + `（${im.naturalWidth}×${im.naturalHeight}px）`;
+        $('#pximp-fname').textContent = label + `（${im.naturalWidth}×${im.naturalHeight}px）`;
         $('#pximp-img').src = url;
         $('#pximp-body').hidden = false;
         // 默认按本工作台导出格式估算：左右边距 26、格子 24、12 色图例三行
@@ -1068,14 +1086,31 @@
       im.onerror = () => { alert('图片读取失败，请换一张 PNG/JPG 试试'); URL.revokeObjectURL(url); };
       im.src = url;
     };
+    $('#pximp-file').onchange = (e) => {
+      const f = e.target.files && e.target.files[0]; if (f) loadImage(f, f.name);
+    };
+    // Ctrl+V 粘贴图片（含截图）
+    if (pixelImportPasteHandler) document.removeEventListener('paste', pixelImportPasteHandler);
+    pixelImportPasteHandler = (e) => {
+      if (!e.clipboardData || !e.clipboardData.items) return;
+      for (const it of e.clipboardData.items) {
+        if (it.type && /^image\//.test(it.type)) {
+          const f = it.getAsFile();
+          if (f) { e.preventDefault(); loadImage(f, '粘贴的图片'); }
+          break;
+        }
+      }
+    };
+    document.addEventListener('paste', pixelImportPasteHandler);
+
     ['pximp-rows', 'pximp-cols', 'pximp-cell', 'pximp-ox', 'pximp-oy'].forEach(id =>
       $('#' + id).addEventListener('input', () => { if (img) analyze(); }));
     $('#pximp-ok').onclick = () => {
-      if (!cells || !stats) { alert('请先选择一张图片'); return; }
+      if (!cells || !stats) { alert('请先选择或粘贴一张图片'); return; }
       const name = ($('#pximp-name').value || '').trim() || '导入的像素图解';
       const preset = {
         id: DB.uid('px'), name, rows: stats.rows, cols: stats.cols,
-        cells: cells.map(row => row.slice()), legend: legend.map(x => ({ ...x })),
+        cells: cells.map(row => row.slice()), legend: usedLegend.map(x => ({ ...x })),
         memo: '由 PNG 导入 · ' + new Date().toLocaleDateString()
       };
       closeModal();
