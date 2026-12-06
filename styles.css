@@ -320,3 +320,52 @@ textarea{resize:vertical;min-height:80px;line-height:1.5}
   .fab-assistant{display:none}
   .modal{max-height:92vh}
 }
+
+/* ===== 使用指南 ===== */
+.guide-wrap{max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:26px}
+.guide-hero{
+  text-align:center;padding:44px 28px;border-radius:var(--radius);
+  background:linear-gradient(135deg,#FFF1E8 0%,#FDEFE2 40%,#EAF1E6 100%);
+  border:1px solid #fff;box-shadow:var(--shadow)
+}
+.gh-emoji{font-size:56px;line-height:1;margin-bottom:10px}
+.guide-hero h1{font-size:27px;margin:6px 0 10px;color:var(--ink)}
+.gh-lead{max-width:640px;margin:0 auto 18px;font-size:14.5px;line-height:1.8;color:var(--ink-soft)}
+.gh-badges{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:22px}
+.gh-badges span{background:rgba(255,255,255,.8);border:1px solid #fff;border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:600;color:var(--ink);box-shadow:var(--shadow-sm)}
+.guide-sec h2{font-size:19px;margin:0 0 16px;padding-left:12px;border-left:4px solid var(--rose)}
+.guide-feat{display:flex;gap:14px;align-items:flex-start;background:#fff;border-radius:var(--radius-sm);padding:18px;box-shadow:var(--shadow-sm);border:1px solid #fff}
+.gf-icon,.gm-icon{width:46px;height:46px;flex:none;border-radius:14px;display:grid;place-items:center;font-size:23px;background:color-mix(in srgb,var(--fc) 22%,#fff)}
+.guide-feat h4,.guide-mod h4{margin:0 0 5px;font-size:15.5px;color:var(--ink)}
+.guide-feat p,.guide-mod p{margin:0;font-size:13px;line-height:1.7;color:var(--ink-soft)}
+.guide-mod{background:#fff;border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);border:1px solid #fff;border-top:4px solid var(--mc)}
+.gm-top{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.gm-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.gm-tags span{background:color-mix(in srgb,var(--mc) 16%,#fff);color:var(--ink);border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600}
+.guide-assistant{background:#fff;border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);border:1px solid #fff}
+.ga-bubble{display:inline-block;background:linear-gradient(135deg,#FFF1E8,#FDEFE2);border-radius:16px 16px 16px 4px;padding:12px 18px;font-size:14px;font-weight:600;margin-bottom:14px}
+.guide-assistant p{font-size:13.5px;line-height:1.8;color:var(--ink-soft);margin:0 0 16px}
+.guide-steps{display:flex;flex-direction:column;gap:14px}
+.gs{display:flex;gap:16px;align-items:flex-start;background:#fff;border-radius:var(--radius-sm);padding:18px;box-shadow:var(--shadow-sm);border:1px solid #fff}
+.gs-num{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:800;color:#fff;background:linear-gradient(135deg,var(--rose),var(--rose-deep))}
+.gs h4{margin:0 0 5px;font-size:15px;color:var(--ink)}
+.gs p{margin:0;font-size:13px;line-height:1.7;color:var(--ink-soft)}
+.guide-safety .guide-callout{background:linear-gradient(135deg,#FFF9F2,#F3F7F1);border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow-sm)}
+.guide-callout p{margin:0 0 14px;font-size:13.5px;line-height:1.85;color:var(--ink)}
+.guide-callout p:last-child{margin-bottom:0}
+.guide-callout b{color:var(--rose-deep)}
+.gc-tip{background:rgba(255,255,255,.75);border-radius:12px;padding:12px 16px;border-left:3px solid var(--butter)}
+.guide-faq{background:#fff;border-radius:var(--radius);padding:8px 20px;box-shadow:var(--shadow);border:1px solid #fff}
+.guide-faq details{border-bottom:1px solid var(--line);padding:12px 0}
+.guide-faq details:last-child{border-bottom:none}
+.guide-faq summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--ink);list-style:none;user-select:none}
+.guide-faq summary::-webkit-details-marker{display:none}
+.guide-faq summary::before{content:"＋";color:var(--rose-deep);font-weight:800;margin-right:8px}
+.guide-faq details[open] summary::before{content:"－"}
+.guide-faq details p{margin:10px 0 4px;font-size:13px;line-height:1.8;color:var(--ink-soft)}
+.guide-foot{text-align:center;font-size:12.5px;color:var(--ink-soft);padding:10px 0 4px}
+@media(max-width:720px){
+  .guide-hero{padding:32px 18px}
+  .guide-hero h1{font-size:22px}
+  .guide-callout,.guide-assistant{padding:18px}
+}

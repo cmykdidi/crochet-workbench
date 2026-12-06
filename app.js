@@ -62,6 +62,7 @@
     else if (page === 'pixel') renderPixels(c);
     else if (page === 'inventory') renderInventory(c);
     else if (page === 'calc') renderCalc(c);
+    else if (page === 'guide') renderGuide(c);
     window.scrollTo(0, 0);
   }
   $$('.nav-item').forEach(n => n.addEventListener('click', () => go(n.dataset.page)));
@@ -1336,6 +1337,99 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#assistant-panel').hidden) closeAssistant(e);
   });
+
+  /* ================= 页面7：使用指南（分享给新朋友） ================= */
+  function renderGuide(c) {
+    const feature = (icon, title, desc, color) => `
+      <div class="guide-feat" style="--fc:${color}">
+        <div class="gf-icon">${icon}</div>
+        <div><h4>${title}</h4><p>${desc}</p></div>
+      </div>`;
+    const mod = (icon, title, desc, tags, color) => `
+      <div class="guide-mod" style="--mc:${color}">
+        <div class="gm-top"><span class="gm-icon">${icon}</span><h4>${title}</h4></div>
+        <p>${desc}</p>
+        <div class="gm-tags">${tags.map(t => `<span>${t}</span>`).join('')}</div>
+      </div>`;
+    c.innerHTML = `
+      <div class="guide-wrap">
+        <section class="guide-hero">
+          <div class="gh-emoji">🧶</div>
+          <h1>欢迎来到钩织手作工作台</h1>
+          <p class="gh-lead">一个专为钩织爱好者打造的私人小窝。把作品、针法、图解、线材和计算，安安静静地收在同一个地方——打开就能用，不需要注册，也不打扰你。</p>
+          <div class="gh-badges">
+            <span>🏠 数据只属于你</span><span>🌿 永久免费</span><span>⚡ 打开即用</span><span>📱 电脑手机都能用</span>
+          </div>
+          <button class="btn primary" data-goto="archive">开始记录第一件作品 →</button>
+        </section>
+
+        <section class="guide-sec">
+          <h2>🌿 这是一个怎样的工具</h2>
+          <div class="grid cols-2">
+            ${feature('🔒', '完全私人', '没有账号、没有上传。你录入的一切都只存在你自己的浏览器里，别人打不开、也看不到。', 'var(--rose)')}
+            ${feature('🌐', '随处可用', '这是一个网页，电脑、手机、平板打开同一个网址就能用；托管在 GitHub Pages，长期稳定、不会休眠。', 'var(--sage)')}
+            ${feature('🧶', '为钩织而生', '从作品进度到针法速查、从符号图解到加针计算，都是围绕钩织的真实场景设计的。', 'var(--lav)')}
+            ${feature('🎨', '温柔又好用', '莫兰迪配色、卡片式布局，把琐碎的记录变成一件舒服的小事。', 'var(--butter)')}
+          </div>
+        </section>
+
+        <section class="guide-sec">
+          <h2>🧰 六个板块，一站搞定</h2>
+          <div class="grid cols-2">
+            ${mod('📚', '作品档案库', '记录每一件手作：状态、用线、钩针、尺寸、进度与灵感。支持成品照片和参考图解，还能直接 Ctrl+V 粘贴图片；钩织步骤自动编号，贴张图解截图可用 OCR 一键转文字。', ['进度追踪', '图片粘贴', 'OCR 识别', '草稿自动保存'], 'var(--rose)')}
+            ${mod('🧷', '针法库', '33 个中式针法符号，每个都配了日式图解符号，两种符号并列、随时切换。点开即看详细说明和钩织小贴士。', ['文字符号', '图形符号', '速查', '可自定义'], 'var(--sage)')}
+            ${mod('✏️', '图纸图解', '自定义行列的方格图解，画针法符号、做标注；文字与图形两种符号体系随意切换，导出 PNG 带走。', ['行列自定义', '双符号', '标注', 'PNG 导出'], 'var(--lav)')}
+            ${mod('🟩', '像素图解', '为蕾丝线和像素花样准备的莫兰迪色格。12 色可改针法含义、拖拽涂色、带行列号导出 PNG，还能把 PNG 或截图反向识别成格子。', ['12 色莫兰迪', '拖拽涂色', 'PNG 导出', '反向导入'], 'var(--sky)')}
+            ${mod('🧺', '线材 & 工具', '盘点你的毛线库存（型号、色号、剩余量）和工具清单，开工前一眼看清手里有什么。', ['线材库存', '工具清单', '色号管理'], 'var(--butter)')}
+            ${mod('🧮', '计算器', '均匀加针 / 减针一算就有：选好针法，直接给出「符号方案 + 文字说明」，例如 24 针加到 36 针短针 → 12 × ( X, V )，照着钩就行。', ['加减针', '圈数收口', '符号方案'], 'var(--rose)')}
+          </div>
+        </section>
+
+        <section class="guide-sec">
+          <h2>💬 还有个贴心的钩织助理</h2>
+          <div class="guide-assistant">
+            <div class="ga-bubble">🧶 你好呀！我是你的钩织小助手～</div>
+            <p>点右上角的「💬 助理」，可以问它针法是什么意思、帮你算针数。比如输入「解释 X」「从 6 针均匀加到 24 针」，它会照着你针法库里的符号来回答。遇到不懂的，随时问一句就好。</p>
+            <button class="btn ghost sm" id="gd-try-assistant">试着呼叫助理</button>
+          </div>
+        </section>
+
+        <section class="guide-sec">
+          <h2>🚀 三步轻松上手</h2>
+          <div class="guide-steps">
+            <div class="gs"><span class="gs-num">1</span><div><h4>先建一件作品</h4><p>去「作品档案库」点「＋ 新建作品」，写下名字、用线和想法，开始记录。</p></div></div>
+            <div class="gs"><span class="gs-num">2</span><div><h4>边钩边查边记</h4><p>不懂的针法去「针法库」查；要画花样用「图纸图解」或「像素图解」；加减针让「计算器」帮你算。</p></div></div>
+            <div class="gs"><span class="gs-num">3</span><div><h4>记得定期备份</h4><p>点右上角「⬇ 备份」导出一份 JSON 存到电脑。换设备或清缓存前导出，数据就永远丢不了。</p></div></div>
+          </div>
+        </section>
+
+        <section class="guide-sec guide-safety">
+          <h2>🔒 关于你的数据，请花一分钟看看</h2>
+          <div class="guide-callout">
+            <p><b>你的数据存在哪里？</b><br>全部存在<b>你当前使用的浏览器本地</b>（IndexedDB），不会上传到任何服务器。所以这个网址可以放心分享给朋友——每个人看到的都是<b>自己独立的数据空间</b>，互相看不到、也不受影响。</p>
+            <p><b>换设备 / 换浏览器会怎样？</b><br>数据按「网址 + 浏览器 + 设备」隔离，换一台设备就看不到原来的记录了。这不是丢数据，而是它留在原来的浏览器里。</p>
+            <p><b>怎么把数据带过去？</b><br>① 在原来的设备点「⬇ 备份 → 导出 JSON」；② 在新设备打开同一个网址，点「⬆ 导入 JSON 恢复」。就这样，作品、图解、库存全部回来。</p>
+            <p class="gc-tip">💡 养成习惯：每次记录告一段落，就导出一份 JSON 存好。这是跟网址、设备都无关的终极保险。导入会覆盖当前数据，导入前记得先备份哦。</p>
+          </div>
+        </section>
+
+        <section class="guide-sec">
+          <h2>❓ 常见问题</h2>
+          <div class="guide-faq">
+            <details><summary>把这个网址发给朋友，他们会看到我的作品吗？</summary><p>不会。数据只存在各自的浏览器里，朋友打开是全新的空白工作台，你的记录他看不见，他的也影响不到你。</p></details>
+            <details><summary>我需要注册账号或付费吗？</summary><p>完全不需要。这是一个免费的网页工具，打开就能用，没有账号体系。</p></details>
+            <details><summary>手机上能用吗？</summary><p>能。电脑、手机、平板打开同一个网址都可以用。注意手机和电脑的数据是分开的，需要靠 JSON 备份来同步。</p></details>
+            <details><summary>不小心清除了浏览器数据怎么办？</summary><p>如果之前导出过 JSON 备份，打开网页点「导入 JSON 恢复」就能找回。所以强烈建议定期备份。</p></details>
+            <details><summary>图解里的针法符号可以改吗？</summary><p>可以。针法库和像素图解的图例都支持自定义，你可以按自己的习惯来设置。</p></details>
+          </div>
+        </section>
+
+        <div class="guide-foot">🧶 愿你每一针，都钩得开心 · 钩织手作工作台</div>
+      </div>`;
+
+    $$('[data-goto]', c).forEach(b => b.onclick = () => go(b.dataset.goto));
+    $('#gd-try-assistant').onclick = () => { $('#btn-assistant').click(); };
+  }
 
   /* ================= 导出备份 ================= */
   $('#btn-export').onclick = () => {
