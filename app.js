@@ -798,12 +798,20 @@
     normCells();
     if (state.pixelColor >= dd.legend.length) state.pixelColor = 0;
     const projOpts = state.projects.map(pr => `<option value="${pr.id}" ${dd.linkedProjectId === pr.id ? 'selected' : ''}>${esc(pr.name)}</option>`).join('');
+    // 涂色定时器与停止函数：整个编辑器只建一次，避免每次重绘重复绑定
+    let holdTimer = null;
+    const stopPaint = () => { state.pixelPainting = false; if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+    document.addEventListener('mouseup', stopPaint);
+    document.addEventListener('mouseleave', stopPaint);
 
     const draw = () => {
       const swatches = dd.legend.map((col, i) => `
-        <div class="px-swatch ${(!state.pixelEraser && state.pixelColor === i) ? 'sel' : ''}" data-i="${i}" style="border-color:${col.color}">
+        <div class="px-swatch ${(!state.pixelEraser && state.pixelColor === i) ? 'sel' : ''}" data-i="${i}" style="border-color:${col.color}" title="${esc(col.label || ('颜色' + (i + 1)))}">
           <span class="px-chip" style="background:${col.color}"></span>
-          <input type="text" class="px-label" data-i="${i}" value="${esc(col.label)}" title="此颜色代表的针法">
+        </div>`).join('');
+      const legendInputs = dd.legend.map((col, i) => `
+        <div class="px-legend-item"><span class="px-chip" style="background:${col.color}"></span>
+          <input type="text" class="px-label" data-i="${i}" value="${esc(col.label)}" title="该颜色代表的针法">
         </div>`).join('');
       let grid = '<div class="px-grid" id="px-grid" style="grid-template-columns:26px repeat(' + dd.cols + ',22px)">';
       grid += '<div class="px-corner"></div>';
@@ -832,9 +840,12 @@
           <button class="btn sm ${!state.pixelEraser ? 'primary' : 'ghost'}" id="px-brush">🖌 画笔</button>
           <button class="btn sm ${state.pixelEraser ? 'primary' : 'ghost'}" id="px-eraser">🩹 橡皮擦</button>
           <button class="btn ghost sm" id="px-clear">清空格子</button>
-          <span class="hint">点色块选颜色 → 在格子上点击或按住拖动涂色；色块下的文字可改成该颜色代表的针法</span>
+          <span class="hint">点色块选颜色 → <b>单击</b>格子涂一格；<b>按住不放</b>可连续拖动涂色，松手即停</span>
         </div>
         <div class="px-palette" id="px-palette">${swatches}</div>
+        <details class="px-legend-fold"><summary>🏷 设置各颜色代表的针法（用于导出图例）</summary>
+          <div class="px-legend-list">${legendInputs}</div>
+        </details>
         <div class="px-canvas-wrap" id="px-canvas-wrap">${grid}</div>
         <div class="field" style="margin-top:8px"><label>图例 / 备注</label><input type="text" id="px-memo" value="${esc(dd.memo || '')}" placeholder="如：蓝色=长针，米色=短针"></div>
         <div class="modal-foot">
@@ -854,19 +865,19 @@
       const gridEl = $('#px-grid');
       gridEl.addEventListener('mousedown', (e) => {
         const cell = e.target.closest('.px-cell'); if (!cell) return;
-        e.preventDefault(); state.pixelPainting = true; apply(cell);
+        e.preventDefault();
+        apply(cell); // 单击立即涂/擦一格
+        holdTimer = setTimeout(() => { state.pixelPainting = true; }, 300); // 按住 0.3s 后进入连续模式
       });
       gridEl.addEventListener('mouseover', (e) => {
         if (!state.pixelPainting) return;
         const cell = e.target.closest('.px-cell'); if (cell) apply(cell);
       });
-      document.addEventListener('mouseup', () => { state.pixelPainting = false; }, { once: true });
 
-      $$('#px-palette .px-swatch').forEach(sw => sw.onclick = (e) => {
-        if (e.target.classList.contains('px-label')) return;
+      $$('#px-palette .px-swatch').forEach(sw => sw.onclick = () => {
         state.pixelColor = +sw.dataset.i; state.pixelEraser = false; draw();
       });
-      $$('#px-palette .px-label').forEach(inp => inp.onchange = () => {
+      $$('.px-legend-list .px-label').forEach(inp => inp.onchange = () => {
         dd.legend[+inp.dataset.i].label = inp.value;
       });
       $('#px-brush').onclick = () => { state.pixelEraser = false; draw(); };
