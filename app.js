@@ -776,18 +776,24 @@
     c.innerHTML = `
       <div class="page-head">
         <div><h1>像素图解</h1><div class="page-sub">莫兰迪色格设计 · 适合蕾丝线与像素花样 · 颜色对应针法</div></div>
-        <button class="btn primary" id="btn-new-pixel">＋ 新建像素图解</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn ghost" id="btn-import-png">⬆ 从 PNG 导入</button>
+          <button class="btn primary" id="btn-new-pixel">＋ 新建像素图解</button>
+        </div>
       </div>
       <div class="grid cols-2">${cards || '<div class="empty">还没有像素图解，点「新建像素图解」开始画花样</div>'}</div>`;
     $('#btn-new-pixel').onclick = () => openPixelEditor();
+    $('#btn-import-png').onclick = () => openPixelImport();
     $$('.card[data-id]').forEach(card => card.onclick = () => openPixelEditor(card.dataset.id));
   }
 
-  function openPixelEditor(id) {
+  function openPixelEditor(id, preset) {
     let p = id ? state.pixels.find(x => x.id === id) : null;
     if (!p) {
-      p = { id: DB.uid('px'), name: '新像素图解', rows: 16, cols: 16, cells: [], legend: MORANDI.map(x => ({ ...x })), memo: '' };
-      p.cells = Array.from({ length: p.rows }, () => Array(p.cols).fill(-1));
+      p = preset ? { ...preset, id: preset.id || DB.uid('px') }
+        : { id: DB.uid('px'), name: '新像素图解', rows: 16, cols: 16, cells: [], legend: MORANDI.map(x => ({ ...x })), memo: '' };
+      if (!p.cells || !p.cells.length) p.cells = Array.from({ length: p.rows }, () => Array(p.cols).fill(-1));
+      if (!p.legend || !p.legend.length) p.legend = MORANDI.map(x => ({ ...x }));
     }
     const dd = JSON.parse(JSON.stringify(p));
     dd.legend = dd.legend && dd.legend.length ? dd.legend : MORANDI.map(x => ({ ...x }));
@@ -947,6 +953,135 @@
     a.download = (dd.name || '像素图解') + '.png';
     a.click();
     toast('像素图解 PNG 已导出');
+  }
+
+  /* ===== PNG 反向识别导入（新建图解，绝不覆盖已有图解） ===== */
+  function hexToRgb(hex) {
+    const s = String(hex || '').replace('#', '');
+    return [parseInt(s.slice(0, 2), 16) || 0, parseInt(s.slice(2, 4), 16) || 0, parseInt(s.slice(4, 6), 16) || 0];
+  }
+  // 在调色板中找最接近的颜色（欧氏距离）；用户要求"对应不上就取相近的"
+  function nearestSwatch(rgb, legend) {
+    let bi = -1, bd = Infinity;
+    legend.forEach((c, i) => {
+      const cc = hexToRgb(c.color);
+      const d = (rgb[0] - cc[0]) ** 2 + (rgb[1] - cc[1]) ** 2 + (rgb[2] - cc[2]) ** 2;
+      if (d < bd) { bd = d; bi = i; }
+    });
+    return { index: bi, dist: Math.sqrt(bd) };
+  }
+  function openPixelImport() {
+    const legend = MORANDI.map(x => ({ ...x }));
+    let img = null, cells = null, stats = null;
+
+    openModal(`
+      <div class="modal-head"><h2>⬆ 从 PNG 导入像素图解</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+      <p class="hint" style="line-height:1.75;margin:4px 0 12px">
+        导入后会<b>新建一张图解</b>，不会覆盖你已有的任何图解，确认无误后点「保存图解」才真正入库。<br>
+        支持本工作台导出的 PNG，也支持其他像素图：颜色自动匹配到最接近的莫兰迪色，白色/透明视为空格。
+      </p>
+      <div class="pximp-pick">
+        <label class="btn sage sm" for="pximp-file">① 选择图片</label>
+        <input type="file" id="pximp-file" accept="image/png,image/jpeg,image/webp" hidden>
+        <span class="hint" id="pximp-fname">尚未选择文件</span>
+      </div>
+      <div id="pximp-body" hidden>
+        <div class="pximp-preview"><img id="pximp-img" alt="待导入图片预览"></div>
+        <div class="row3">
+          <div class="field"><label>行数</label><input type="number" id="pximp-rows" min="1" max="80" value="16"></div>
+          <div class="field"><label>列数</label><input type="number" id="pximp-cols" min="1" max="80" value="16"></div>
+          <div class="field"><label>格子大小(px)</label><input type="number" id="pximp-cell" min="2" max="200" value="24"></div>
+        </div>
+        <div class="row3">
+          <div class="field"><label>左边距(px)</label><input type="number" id="pximp-ox" min="0" value="26"></div>
+          <div class="field"><label>上边距(px)</label><input type="number" id="pximp-oy" min="0" value="26"></div>
+          <div class="field"><label>新图解名称</label><input type="text" id="pximp-name" value="导入的像素图解"></div>
+        </div>
+        <div class="hint" id="pximp-stat" style="min-height:20px"></div>
+        <div class="pximp-result"><div class="hint">② 识别预览（下方可微调参数）</div><div id="pximp-result"></div></div>
+        <div class="modal-foot">
+          <button class="btn ghost" onclick="closeModal()">取消</button>
+          <button class="btn primary" id="pximp-ok">识别并新建图解</button>
+        </div>
+      </div>`, true);
+
+    const renderResult = () => {
+      if (!cells || !stats) return;
+      const step = 8;
+      let rects = '';
+      for (let r = 0; r < cells.length; r++) for (let c = 0; c < cells[r].length; c++) {
+        const v = cells[r][c];
+        if (v >= 0) rects += `<rect x="${c * step}" y="${r * step}" width="${step}" height="${step}" fill="${legend[v].color}"/>`;
+      }
+      $('#pximp-result').innerHTML = `<svg viewBox="0 0 ${stats.cols * step} ${stats.rows * step}" style="max-width:100%;height:auto;background:#FFFDF9;border:1px solid #E7DBCC;border-radius:6px">${rects}</svg>`;
+    };
+    const analyze = () => {
+      if (!img) return;
+      const rows = Math.max(1, Math.min(80, +$('#pximp-rows').value || 16));
+      const cols = Math.max(1, Math.min(80, +$('#pximp-cols').value || 16));
+      const cell = Math.max(2, +$('#pximp-cell').value || 24);
+      const ox = Math.max(0, +$('#pximp-ox').value || 0);
+      const oy = Math.max(0, +$('#pximp-oy').value || 0);
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      const sample = (x, y) => {
+        x = Math.max(0, Math.min(cv.width - 1, Math.round(x)));
+        y = Math.max(0, Math.min(cv.height - 1, Math.round(y)));
+        const i = (y * cv.width + x) * 4;
+        return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+      };
+      cells = Array.from({ length: rows }, () => Array(cols).fill(-1));
+      let blank = 0, far = 0, maxDist = 0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const [R, G, B, A] = sample(ox + c * cell + cell / 2, oy + r * cell + cell / 2);
+        if (A < 100 || (R > 244 && G > 242 && B > 238)) { blank++; continue; }
+        const m = nearestSwatch([R, G, B], legend);
+        if (m.dist > 90) far++;
+        if (m.dist > maxDist) maxDist = m.dist;
+        cells[r][c] = m.index;
+      }
+      stats = { blank, far, maxDist: Math.round(maxDist), rows, cols };
+      $('#pximp-stat').innerHTML = `识别 ${rows}×${cols} 格：空白 ${blank} 格` +
+        (far ? `，<span style="color:#B08D80">${far} 格颜色偏差较大（已取最接近色）</span>` : '，颜色均已匹配') +
+        `。若对不齐，调整行列数 / 边距 / 格子大小。`;
+      renderResult();
+    };
+
+    $('#pximp-file').onchange = (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      const url = URL.createObjectURL(f);
+      const im = new Image();
+      im.onload = () => {
+        img = im;
+        $('#pximp-fname').textContent = f.name + `（${im.naturalWidth}×${im.naturalHeight}px）`;
+        $('#pximp-img').src = url;
+        $('#pximp-body').hidden = false;
+        // 默认按本工作台导出格式估算：左右边距 26、格子 24、12 色图例三行
+        const estCols = Math.max(1, Math.min(80, Math.round((im.naturalWidth - 52) / 24)));
+        const estRows = Math.max(1, Math.min(80, Math.round((im.naturalHeight - 144) / 24)));
+        $('#pximp-cols').value = estCols; $('#pximp-rows').value = estRows;
+        analyze();
+      };
+      im.onerror = () => { alert('图片读取失败，请换一张 PNG/JPG 试试'); URL.revokeObjectURL(url); };
+      im.src = url;
+    };
+    ['pximp-rows', 'pximp-cols', 'pximp-cell', 'pximp-ox', 'pximp-oy'].forEach(id =>
+      $('#' + id).addEventListener('input', () => { if (img) analyze(); }));
+    $('#pximp-ok').onclick = () => {
+      if (!cells || !stats) { alert('请先选择一张图片'); return; }
+      const name = ($('#pximp-name').value || '').trim() || '导入的像素图解';
+      const preset = {
+        id: DB.uid('px'), name, rows: stats.rows, cols: stats.cols,
+        cells: cells.map(row => row.slice()), legend: legend.map(x => ({ ...x })),
+        memo: '由 PNG 导入 · ' + new Date().toLocaleDateString()
+      };
+      closeModal();
+      openPixelEditor(null, preset);
+      toast('已识别为新图解，点「保存图解」才会入库（不覆盖已有图解）');
+    };
   }
 
   /* ================= 页面4：线材 & 工具库存 ================= */
