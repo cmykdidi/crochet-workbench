@@ -186,6 +186,23 @@ textarea{resize:vertical;min-height:80px;line-height:1.5}
 .cell.row-label{background:transparent;border:none;color:var(--ink-soft);font-size:12px;font-weight:700;cursor:default}
 .cell.filled{border-style:solid;border-color:var(--rose)}
 
+/* 像素图解（莫兰迪色格） */
+.px-preview{padding:10px 0;display:grid;place-items:center;min-height:90px;overflow:hidden}
+.px-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.px-palette{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;padding:10px;background:#FBF8F3;border-radius:var(--radius-sm)}
+.px-swatch{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px;border:2px solid transparent;border-radius:10px;cursor:pointer;background:#fff;transition:.15s}
+.px-swatch.sel{border-color:var(--rose-deep)!important;box-shadow:0 2px 8px rgba(0,0,0,.1);transform:translateY(-2px)}
+.px-chip{width:30px;height:30px;border-radius:8px;border:1px solid rgba(0,0,0,.08)}
+.px-label{width:64px;font-size:11px;text-align:center;border:1px solid var(--line);border-radius:6px;padding:2px 3px;background:#fff;color:var(--ink-soft)}
+.px-canvas-wrap{overflow:auto;max-height:56vh;padding:12px;background:#fff;border-radius:var(--radius-sm);box-shadow:var(--shadow-sm)}
+.px-grid{display:grid;gap:1px;width:max-content;user-select:none}
+.px-corner{width:26px;height:20px}
+.px-ruler{display:grid;place-items:center;font-size:10px;color:var(--ink-soft);height:20px;background:#FAF6F0}
+.px-grid .px-ruler:nth-child(n){min-width:22px}
+.px-cell{width:22px;height:22px;background:#FFFDF9;border:1px solid #EDE6DA;cursor:crosshair;transition:none}
+.px-cell:hover{outline:2px solid var(--rose);outline-offset:-1px;z-index:1;position:relative}
+.px-cell.filled{border-color:rgba(0,0,0,.06)}
+
 /* 计算器 */
 .calc-card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:20px}
 .calc-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}

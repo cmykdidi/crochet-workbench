@@ -1,8 +1,8 @@
 /* ===== 数据层：IndexedDB 封装 + 种子数据 ===== */
 const DB = (function () {
   const DB_NAME = 'crochet_workbench';
-  const DB_VERSION = 2;
-  const STORES = ['projects', 'stitches', 'diagrams', 'yarns', 'tools', 'calcDrafts', 'settings', 'drafts'];
+  const DB_VERSION = 3; // v3：新增 pixels（像素图解），老数据原样保留
+  const STORES = ['projects', 'stitches', 'diagrams', 'pixels', 'yarns', 'tools', 'calcDrafts', 'settings', 'drafts'];
   let _db = null;
 
   function open() {

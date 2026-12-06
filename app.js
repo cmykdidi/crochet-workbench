@@ -10,11 +10,14 @@
   const state = {
     page: 'archive',
     filter: '全部',
-    projects: [], stitches: [], diagrams: [], yarns: [], tools: [], drafts: [],
+    projects: [], stitches: [], diagrams: [], pixels: [], yarns: [], tools: [], drafts: [],
     activeDiagram: null, // 当前编辑的图解对象（未保存）
     selectedSym: 'X',
     symMode: 'text', // 图解符号显示模式：text=文字符号 glyph=图形符号（数据始终存文字符号）
-    annotMode: false
+    annotMode: false,
+    pixelColor: 0,       // 像素图解当前选中的颜色索引
+    pixelEraser: false,  // 像素图解橡皮擦模式
+    pixelPainting: false // 是否正在拖拽涂色
   };
 
   /* ---------- 通用 UI ---------- */
@@ -33,9 +36,9 @@
   $('#modal-mask').addEventListener('click', (e) => { if (e.target.id === 'modal-mask') closeModal(); });
 
   async function refreshAll() {
-    [state.projects, state.stitches, state.diagrams, state.yarns, state.tools, state.drafts] =
+    [state.projects, state.stitches, state.diagrams, state.pixels, state.yarns, state.tools, state.drafts] =
       await Promise.all([
-        DB.getAll('projects'), DB.getAll('stitches'), DB.getAll('diagrams'),
+        DB.getAll('projects'), DB.getAll('stitches'), DB.getAll('diagrams'), DB.getAll('pixels'),
         DB.getAll('yarns'), DB.getAll('tools'), DB.getAll('calcDrafts')
       ]);
     state.projects.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
@@ -50,6 +53,7 @@
     if (page === 'archive') renderArchive(c);
     else if (page === 'stitches') renderStitches(c);
     else if (page === 'diagram') renderDiagram(c);
+    else if (page === 'pixel') renderPixels(c);
     else if (page === 'inventory') renderInventory(c);
     else if (page === 'calc') renderCalc(c);
     window.scrollTo(0, 0);
@@ -737,6 +741,203 @@
     toast('已导出 PNG');
   }
 
+  /* ================= 页面3.5：像素图解（莫兰迪色格） ================= */
+  const MORANDI = [
+    { color: '#C9ADA7', label: '短针 X' }, { color: '#D9C0B7', label: '加针 V' },
+    { color: '#B08D80', label: '减针 A' }, { color: '#D4C3A3', label: '锁针 CH' },
+    { color: '#A8B5A0', label: '中长针 T' }, { color: '#8FA9A5', label: '长针 F' },
+    { color: '#9FB3C8', label: '长长针 E' }, { color: '#B4A7B5', label: '引拔 SL' },
+    { color: '#C7B9B1', label: '空针 K' }, { color: '#9A9A94', label: '内钩 NX' },
+    { color: '#7E8B85', label: '外钩 WX' }, { color: '#E4DBD0', label: '辫子针' }
+  ];
+
+  function pixelPreview(dd) {
+    if (!dd || !dd.cells) return '';
+    const step = 6, legend = dd.legend || MORANDI;
+    let rects = '';
+    for (let i = 0; i < dd.cells.length; i++) {
+      for (let j = 0; j < (dd.cells[i] || []).length; j++) {
+        const v = dd.cells[i][j];
+        if (v >= 0 && legend[v]) rects += `<rect x="${j * step}" y="${i * step}" width="${step}" height="${step}" fill="${legend[v].color}"/>`;
+      }
+    }
+    return `<svg viewBox="0 0 ${dd.cols * step} ${dd.rows * step}" width="${dd.cols * step}" height="${dd.rows * step}" style="max-width:100%;height:auto;border-radius:6px;background:#FFFDF9">${rects}</svg>`;
+  }
+
+  function renderPixels(c) {
+    const cards = state.pixels.map(p => `
+      <div class="card click" data-id="${p.id}" style="cursor:pointer">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong>${esc(p.name)}</strong><span class="pill">🟩 ${p.rows}×${p.cols}</span>
+        </div>
+        <div class="px-preview">${pixelPreview(p) || '<span class="hint">（空白图纸）</span>'}</div>
+        <div class="proj-meta" style="margin-top:6px">🎨 ${(p.legend || MORANDI).length} 色 · ${esc(p.memo || '双击编辑图例')}</div>
+      </div>`).join('');
+    c.innerHTML = `
+      <div class="page-head">
+        <div><h1>像素图解</h1><div class="page-sub">莫兰迪色格设计 · 适合蕾丝线与像素花样 · 颜色对应针法</div></div>
+        <button class="btn primary" id="btn-new-pixel">＋ 新建像素图解</button>
+      </div>
+      <div class="grid cols-2">${cards || '<div class="empty">还没有像素图解，点「新建像素图解」开始画花样</div>'}</div>`;
+    $('#btn-new-pixel').onclick = () => openPixelEditor();
+    $$('.card[data-id]').forEach(card => card.onclick = () => openPixelEditor(card.dataset.id));
+  }
+
+  function openPixelEditor(id) {
+    let p = id ? state.pixels.find(x => x.id === id) : null;
+    if (!p) {
+      p = { id: DB.uid('px'), name: '新像素图解', rows: 16, cols: 16, cells: [], legend: MORANDI.map(x => ({ ...x })), memo: '' };
+      p.cells = Array.from({ length: p.rows }, () => Array(p.cols).fill(-1));
+    }
+    const dd = JSON.parse(JSON.stringify(p));
+    dd.legend = dd.legend && dd.legend.length ? dd.legend : MORANDI.map(x => ({ ...x }));
+    const normCells = () => {
+      dd.cells = Array.from({ length: dd.rows }, (_, i) =>
+        Array.from({ length: dd.cols }, (_, j) => (dd.cells[i] && dd.cells[i][j] != null) ? dd.cells[i][j] : -1));
+    };
+    normCells();
+    if (state.pixelColor >= dd.legend.length) state.pixelColor = 0;
+    const projOpts = state.projects.map(pr => `<option value="${pr.id}" ${dd.linkedProjectId === pr.id ? 'selected' : ''}>${esc(pr.name)}</option>`).join('');
+
+    const draw = () => {
+      const swatches = dd.legend.map((col, i) => `
+        <div class="px-swatch ${(!state.pixelEraser && state.pixelColor === i) ? 'sel' : ''}" data-i="${i}" style="border-color:${col.color}">
+          <span class="px-chip" style="background:${col.color}"></span>
+          <input type="text" class="px-label" data-i="${i}" value="${esc(col.label)}" title="此颜色代表的针法">
+        </div>`).join('');
+      let grid = '<div class="px-grid" id="px-grid" style="grid-template-columns:26px repeat(' + dd.cols + ',22px)">';
+      grid += '<div class="px-corner"></div>';
+      for (let j = 0; j < dd.cols; j++) grid += `<div class="px-ruler">${j + 1}</div>`;
+      for (let i = 0; i < dd.rows; i++) {
+        grid += `<div class="px-ruler">${i + 1}</div>`;
+        for (let j = 0; j < dd.cols; j++) {
+          const v = dd.cells[i][j];
+          const bg = v >= 0 && dd.legend[v] ? dd.legend[v].color : '';
+          grid += `<div class="px-cell ${v >= 0 ? 'filled' : ''}" data-r="${i}" data-c="${j}" style="background:${bg}"></div>`;
+        }
+      }
+      grid += '</div>';
+      openModal(`
+        <div class="modal-head"><h2>🟩 像素图解 · ${esc(dd.name)}</h2><button class="icon-btn" onclick="closeModal()">✕</button></div>
+        <div class="diagram-toolbar">
+          <input type="text" id="px-name" value="${esc(dd.name)}" style="width:150px" placeholder="图解名称">
+          <input type="number" id="px-rows" value="${dd.rows}" style="width:64px" title="行数" min="1" max="80">
+          <span class="hint">行 ×</span>
+          <input type="number" id="px-cols" value="${dd.cols}" style="width:64px" title="列数" min="1" max="80">
+          <button class="btn sage sm" id="px-resize">应用尺寸</button>
+          <select id="px-link"><option value="">— 关联作品 —</option>${projOpts}</select>
+          <button class="btn lav sm" id="px-export">⬇ 导出 PNG</button>
+        </div>
+        <div class="px-tools">
+          <button class="btn sm ${!state.pixelEraser ? 'primary' : 'ghost'}" id="px-brush">🖌 画笔</button>
+          <button class="btn sm ${state.pixelEraser ? 'primary' : 'ghost'}" id="px-eraser">🩹 橡皮擦</button>
+          <button class="btn ghost sm" id="px-clear">清空格子</button>
+          <span class="hint">点色块选颜色 → 在格子上点击或按住拖动涂色；色块下的文字可改成该颜色代表的针法</span>
+        </div>
+        <div class="px-palette" id="px-palette">${swatches}</div>
+        <div class="px-canvas-wrap" id="px-canvas-wrap">${grid}</div>
+        <div class="field" style="margin-top:8px"><label>图例 / 备注</label><input type="text" id="px-memo" value="${esc(dd.memo || '')}" placeholder="如：蓝色=长针，米色=短针"></div>
+        <div class="modal-foot">
+          ${id ? '<button class="btn danger" id="px-del">删除</button>' : ''}
+          <button class="btn ghost" onclick="closeModal()">取消</button>
+          <button class="btn primary" id="px-save">保存图解</button>
+        </div>`, true);
+
+      const apply = (el) => {
+        const r = +el.dataset.r, c2 = +el.dataset.c;
+        const val = state.pixelEraser ? -1 : state.pixelColor;
+        if (dd.cells[r][c2] === val) return;
+        dd.cells[r][c2] = val;
+        el.style.background = val >= 0 && dd.legend[val] ? dd.legend[val].color : '';
+        el.classList.toggle('filled', val >= 0);
+      };
+      const gridEl = $('#px-grid');
+      gridEl.addEventListener('mousedown', (e) => {
+        const cell = e.target.closest('.px-cell'); if (!cell) return;
+        e.preventDefault(); state.pixelPainting = true; apply(cell);
+      });
+      gridEl.addEventListener('mouseover', (e) => {
+        if (!state.pixelPainting) return;
+        const cell = e.target.closest('.px-cell'); if (cell) apply(cell);
+      });
+      document.addEventListener('mouseup', () => { state.pixelPainting = false; }, { once: true });
+
+      $$('#px-palette .px-swatch').forEach(sw => sw.onclick = (e) => {
+        if (e.target.classList.contains('px-label')) return;
+        state.pixelColor = +sw.dataset.i; state.pixelEraser = false; draw();
+      });
+      $$('#px-palette .px-label').forEach(inp => inp.onchange = () => {
+        dd.legend[+inp.dataset.i].label = inp.value;
+      });
+      $('#px-brush').onclick = () => { state.pixelEraser = false; draw(); };
+      $('#px-eraser').onclick = () => { state.pixelEraser = true; draw(); };
+      $('#px-name').oninput = (e) => dd.name = e.target.value;
+      $('#px-memo').oninput = (e) => dd.memo = e.target.value;
+      $('#px-link').onchange = (e) => dd.linkedProjectId = e.target.value;
+      $('#px-resize').onclick = () => {
+        const r = Math.max(1, Math.min(80, +$('#px-rows').value || 16));
+        const col = Math.max(1, Math.min(80, +$('#px-cols').value || 16));
+        dd.rows = r; dd.cols = col; normCells(); draw();
+      };
+      $('#px-clear').onclick = () => {
+        if (!confirm('确定清空所有格子？')) return;
+        dd.cells = Array.from({ length: dd.rows }, () => Array(dd.cols).fill(-1)); draw();
+      };
+      $('#px-export').onclick = () => exportPixelPNG(dd);
+      $('#px-save').onclick = async () => {
+        const obj = { ...dd, name: dd.name || '未命名像素图解', updatedAt: now() };
+        if (!id) obj.createdAt = now();
+        await DB.put('pixels', obj); await refreshAll(); closeModal(); renderPixels($('#content')); toast('像素图解已保存');
+      };
+      if (id) $('#px-del').onclick = () => confirmDelete('像素图解', dd.name, async () => {
+        await DB.del('pixels', dd.id); await refreshAll(); closeModal(); renderPixels($('#content')); toast('已删除');
+      });
+    };
+    draw();
+  }
+
+  function exportPixelPNG(dd) {
+    const cell = 24, pad = 26, ruler = 26;
+    const legendRows = Math.ceil(dd.legend.length / 4);
+    const w = ruler + dd.cols * cell + pad;
+    const h = ruler + dd.rows * cell + pad + 20 + legendRows * 24;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#FFFDF9'; ctx.fillRect(0, 0, w, h);
+    ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#8A7E72';
+    for (let j = 0; j < dd.cols; j++) ctx.fillText(String(j + 1), ruler + j * cell + cell / 2, ruler / 2);
+    for (let i = 0; i < dd.rows; i++) ctx.fillText(String(i + 1), ruler / 2, ruler + i * cell + cell / 2);
+    ctx.strokeStyle = '#E7DBCC';
+    for (let i = 0; i < dd.rows; i++) {
+      for (let j = 0; j < dd.cols; j++) {
+        const x = ruler + j * cell, y = ruler + i * cell;
+        ctx.strokeRect(x, y, cell, cell);
+        const v = dd.cells[i][j];
+        if (v >= 0 && dd.legend[v]) {
+          ctx.fillStyle = dd.legend[v].color;
+          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+        }
+      }
+    }
+    const ly = ruler + dd.rows * cell + 18;
+    ctx.textAlign = 'left'; ctx.font = '12px sans-serif'; ctx.fillStyle = '#5B5147';
+    ctx.fillText('图例：', 8, ly + 4);
+    dd.legend.forEach((col, i) => {
+      const col2 = i % 4, row = Math.floor(i / 4);
+      const x = 8 + col2 * (w - 16) / 4, y = ly + 20 + row * 24;
+      ctx.fillStyle = col.color; ctx.fillRect(x, y, 16, 16);
+      ctx.strokeStyle = '#E7DBCC'; ctx.strokeRect(x, y, 16, 16);
+      ctx.fillStyle = '#5B5147'; ctx.fillText(col.label || ('颜色' + (i + 1)), x + 21, y + 8);
+    });
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = (dd.name || '像素图解') + '.png';
+    a.click();
+    toast('像素图解 PNG 已导出');
+  }
+
   /* ================= 页面4：线材 & 工具库存 ================= */
   function renderInventory(c) {
     const yarnRows = state.yarns.map(y => `<tr data-id="${y.id}">
@@ -975,7 +1176,7 @@
       try {
         const text = await f.text();
         const data = JSON.parse(text);
-        const keys = ['projects', 'stitches', 'diagrams', 'yarns', 'tools', 'calcDrafts'];
+        const keys = ['projects', 'stitches', 'diagrams', 'pixels', 'yarns', 'tools', 'calcDrafts'];
         for (const k of keys) {
           await DB.clear(k);
           for (const item of (data[k] || [])) await DB.put(k, item);
@@ -1000,6 +1201,8 @@
       state.stitches.map(s => [s.symbol, s.name, s.instruction, s.tip])));
     sections.push(tableToRows('图纸图解', ['名称', '模式', '行×列', '关联作品'],
       state.diagrams.map(d => [d.name, d.mode === 'round' ? '圈钩' : '片钩', d.rows + '×' + d.cols, d.linkedProjectId])));
+    sections.push(tableToRows('像素图解', ['名称', '行×列', '图例', '备注'],
+      state.pixels.map(p => [p.name, p.rows + '×' + p.cols, (p.legend || []).map((x, i) => (x.label || i + 1) + '=' + x.color).join('；'), p.memo])));
     sections.push(tableToRows('线材库存', ['名称', '型号', '色号', '剩余', '购买'],
       state.yarns.map(y => [y.name, y.weight, y.colorNo, y.remaining, y.purchase])));
     sections.push(tableToRows('工具库存', ['类型', '型号', '状态'],
@@ -1014,7 +1217,7 @@
   function exportJSON() {
     const data = {
       exportedAt: new Date().toISOString(), app: '钩织手作工作台',
-      projects: state.projects, stitches: state.stitches, diagrams: state.diagrams,
+      projects: state.projects, stitches: state.stitches, diagrams: state.diagrams, pixels: state.pixels,
       yarns: state.yarns, tools: state.tools, calcDrafts: state.drafts
     };
     localStorage.setItem('hb_exported', '1');
